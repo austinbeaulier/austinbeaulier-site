@@ -67,7 +67,7 @@ input[type=range]{accent-color:var(--yellow)}
 #stage{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(170px,21vw,400px);padding-bottom:58px;background:var(--deep)}
 #video{position:relative;background:#000}
 #video iframe,#yt{position:absolute;inset:0;width:100%;height:100%}
-#ext{position:absolute;inset:0;display:grid;place-content:center;padding:8%;background:var(--deep);font-size:clamp(18px,2.2vw,40px);font-weight:700}
+#ext{position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1em;padding:8%;background:var(--deep);font-size:clamp(18px,2.2vw,40px);font-weight:700}
 #rail{position:relative;display:flex;flex-direction:column;gap:12px;padding:clamp(10px,1.3vw,26px);overflow:hidden;font-size:clamp(13px,1.15vw,21px);background:var(--blue)}
 #railSingers{display:flex;flex-wrap:wrap;gap:12px;font-weight:800}
 #railSingers div{display:grid;justify-items:center;gap:6px}
@@ -97,6 +97,10 @@ dialog{border:0;border-radius:22px;padding:28px;max-width:min(560px,92vw);color:
 #outBox{margin-bottom:12px}#outRow{display:grid;gap:6px;font-weight:800}
 #outSel{font:inherit;min-height:48px;border:2px solid var(--ink);border-radius:14px;padding:8px 12px;background:#fff;color:var(--ink);width:100%}
 #outMsg:empty,#delayMore:empty{display:none}
+.choices{display:grid;gap:12px}.choices .btn{font-size:1.15em;min-height:64px}
+.set{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;font-weight:800}
+.set input[type=range]{accent-color:var(--blue);width:45%}.set input[type=checkbox]{width:24px;height:24px;accent-color:var(--blue)}
+details{margin:10px 0 18px}summary{cursor:pointer;font-weight:800;min-height:44px;display:flex;align-items:center;text-decoration:underline}
 dialog::backdrop{background:rgba(7,16,79,.75)}
 dialog h2{font:400 26px/1.2 var(--disp);margin-bottom:12px}dialog p{margin-bottom:12px}
 
@@ -116,12 +120,15 @@ dialog h2{font:400 26px/1.2 var(--disp);margin-bottom:12px}dialog p{margin-botto
 .now{margin:14px 0 22px;background:var(--deep);border-radius:20px;padding:18px;font-weight:700}
 .now h2{font:400 24px/1.2 var(--disp);margin-bottom:4px;overflow-wrap:anywhere}
 .now .btn{margin-top:14px}
+.mine{display:flex;align-items:center;gap:12px;margin-top:12px;color:var(--yellow)}.mine span{flex:1;overflow-wrap:anywhere}.now .mine .btn{margin:0;padding:8px 16px}
 .stars{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:14px}
 .stars button{min-height:58px;border:0;border-radius:14px;background:#fff;color:var(--ink);font:400 24px var(--disp);padding:0}
 .stars button[aria-pressed=true]{background:var(--yellow)}
 .find>label{display:block;font:400 24px/1.3 var(--disp);margin-bottom:8px}
 #ytFind{margin-top:14px;padding:16px;border-radius:18px;background:var(--deep)}
-#ytPaste{display:grid;gap:12px}
+#ytPaste{display:grid;gap:12px}#ytPaste h3{margin:0;font:400 20px/1.3 var(--disp)}
+.steps{list-style:decimal;padding-left:1.3em;display:grid;gap:12px;font-weight:700}
+.starts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
 #ytRes:not(:empty)+#ytPaste{margin-top:16px}
 .songs li{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:2px solid rgba(255,255,255,.18)}
 .songs li>div{flex:1;line-height:1.3;overflow-wrap:anywhere}
@@ -145,8 +152,7 @@ dialog h2{font:400 26px/1.2 var(--disp);margin-bottom:12px}dialog p{margin-botto
 #micBody .dare{font-size:16px}
 #micMsg{font-weight:700;font-size:15px}
 #micCtl{display:grid;gap:10px;width:100%}
-#micGainL{display:grid;gap:4px;width:100%;font-weight:700;font-size:15px}
 #micPass{margin-top:auto}
 
-@media (max-width:600px){#lobby{grid-template-columns:1fr;overflow:auto;align-content:start}.lob-r .qr{width:min(78vw,340px);margin-inline:auto}#stage{grid-template-columns:1fr;grid-template-rows:auto 1fr}#video{aspect-ratio:16/9}}
+@media (max-width:600px){.home-in .lead{order:1}#codeForm{order:2}.starts{order:3}#lobby{grid-template-columns:1fr;overflow:auto;align-content:start}.lob-r .qr{width:min(78vw,340px);margin-inline:auto}#stage{grid-template-columns:1fr;grid-template-rows:auto 1fr}#video{aspect-ratio:16/9}}
 @media (prefers-reduced-motion:reduce){.wipe::after{animation:none;clip-path:none}.foam{transition:none!important}#float span{animation-duration:1ms}}

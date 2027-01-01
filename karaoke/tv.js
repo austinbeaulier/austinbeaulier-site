@@ -1,6 +1,17 @@
 // The big screen. It owns the whole game: queue, turns, votes, sound mix. Phones just ask.
-function startTv() {
-  const saved = (() => { try { return JSON.parse(sessionStorage.ptmTv); } catch { return null; } })() || {};
+// A party is remembered for 12 hours, so a reload or a closed tab can carry on.
+function savedParty() {
+  for (const box of ["sessionStorage", "localStorage"]) try {
+    const s = JSON.parse(window[box].ptmTv); if (s?.code && Date.now() - (s.at || Date.now()) < 432e5) return s;
+  } catch {}
+  return null;
+}
+function startTv(fresh) {
+  const saved = (fresh !== true && savedParty()) || {};
+  const prefs = (() => { try { return JSON.parse(localStorage.ptmPrefs); } catch { return null; } })() || {};
+  const savePrefs = p => { Object.assign(prefs, p); try { localStorage.ptmPrefs = JSON.stringify(prefs); } catch {} };
+  for (const id of ["vMusic", "vVoice", "vEcho"]) if (prefs[id] != null) $(id).value = prefs[id];
+  $("vDare").checked = !!prefs.dare; $("vDare").onchange = () => savePrefs({ dare: $("vDare").checked });
   const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ";
   const code = saved.code || Array.from(crypto.getRandomValues(new Uint32Array(5)), n => LETTERS[n % LETTERS.length]).join("");
   const players = new Map((saved.players || []).map(p => [p.gid, { ...p, conn: null }]));
@@ -11,7 +22,7 @@ function startTv() {
 
   const save = () => { try {
     const q = cur && phase !== "vote" && phase !== "result" ? [cur, ...queue] : queue;
-    sessionStorage.ptmTv = JSON.stringify({ code, top, queue: q, players: [...players.values()].map(({ gid, name, color }) => ({ gid, name, color })) });
+    sessionStorage.ptmTv = localStorage.ptmTv = JSON.stringify({ at: Date.now(), code, top, queue: q, players: [...players.values()].map(({ gid, name, color }) => ({ gid, name, color })) });
   } catch {} };
   const later = (ms, fn) => timers.push(setTimeout(fn, ms));
   const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
@@ -37,7 +48,7 @@ function startTv() {
     peer.on("error", e => {
       if (e.type === "peer-unavailable" || e.type === "webrtc") return;
       if (mine.open && !mine.disconnected) return;
-      notice("Connecting the room. New phones can join in a moment.", 0);
+      notice(retry > 8 ? "This party looks open in another tab. Close that one and this screen will take over." : "Connecting the room. New phones can join in a moment.", 0);
       // A page reload can find its own old room name still held for a little while.
       if (e.type === "unavailable-id" || mine.destroyed) { mine.destroy(); setTimeout(openRoom, Math.min(2000 + 1000 * retry++, 8000)); }
       else if (mine.disconnected) setTimeout(() => { if (!mine.destroyed && mine.disconnected) mine.reconnect(); }, 3000);
@@ -52,8 +63,11 @@ function startTv() {
       if (p.redo) { p.redo = false; item.first = true; }
       queue.push(item); sortQueue();
       say(p, item.first ? "Added. You're next." : "Added to the queue.");
-      if (phase === "lobby") next(); else update();
+      preflight(item);
+      if (phase === "lobby") next(); else { if (phase === "ready" && movingIn == null) waitFor(45); update(); }
     },
+    // The singer tapped the mic button and is answering the permission question.
+    opening(p) { if (phase === "ready" && cur.by === p.gid) waitFor(45); },
     remove(p, m) { queue = queue.filter(x => !(x.id === m.id && x.by === p.gid)); sortQueue(); update(); },
     pass(p) {
       if (!cur || !ON_STAGE.includes(phase) || !cur.singers.includes(p.gid)) return;
@@ -125,19 +139,63 @@ function startTv() {
     queue.sort((a, b) => a.turn - b.turn || a.at - b.at);
   }
 
+  // Ask ahead of time which versions are allowed here, so the first try usually plays.
+  async function preflight(item) {
+    const rank = {};
+    for (const v of item.vids) try {
+      const j = await (await fetch("https://noembed.com/embed?url=" + encodeURIComponent("https://www.youtube.com/watch?v=" + v), { signal: AbortSignal.timeout(4000) })).json();
+      rank[v] = j.title ? 0 : /^40[134]/.test(j.error) ? 2 : 1;
+      if (!rank[v]) break;
+    } catch { return; }
+    if (cur?.vids === item.vids && !["ready", "count"].includes(phase)) return;
+    item.vids.sort((a, b) => (rank[a] ?? 1) - (rank[b] ?? 1));
+  }
+
   /* ---------- Turns ---------- */
+  // If the singer has wandered off and someone else is waiting, let the next person go first.
+  let movingIn = null;
+  function waitFor(sec) {
+    clearTimers(); movingIn = null;
+    if (!queue.some(x => x.by !== cur.by)) return;
+    movingIn = sec;
+    const tick = () => {
+      if (phase !== "ready") return movingIn = null;
+      if (movingIn-- <= 0) return bump();
+      if (movingIn < 20) render();
+      later(1000, tick);
+    };
+    later(1000, tick);
+  }
+  function bump() {
+    const missed = cur, i = queue.findIndex(x => x.by !== cur.by), other = queue[i], p = players.get(cur.by);
+    if (!other) return;
+    other.first = true; other.at = Date.now() - 1;
+    if (!missed.bumped) { queue.push({ id: missed.id, vids: missed.vids, title: missed.title, by: missed.by, at: Date.now(), first: true, bumped: true }); if (p) say(p, "You missed your turn. You're up again after this song."); }
+    else if (p) say(p, "You missed your turn twice, so your song came off the list.");
+    sortQueue(); next();
+  }
+  // Two rising notes when someone is called up.
+  function chime() {
+    if (ctx.state !== "running") return;
+    [660, 880].forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * .18;
+      o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.16, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + .5);
+      o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + .55);
+    });
+  }
   function next() {
     clearTimers(); [...mics.keys()].forEach(dropMic);
     try { yt?.stopVideo?.(); } catch {}
     cheers = 0; paused = false; result = null; votes = new Map(); $("float").replaceChildren(); notice("");
     const q = queue.shift(); sortQueue();
-    cur = q ? { id: q.id, vids: q.vids || [q.vid], title: q.title, by: q.by, at: q.at, singers: [q.by], dare: $("vDare").checked ? DARES[Math.floor(Math.random() * DARES.length)] : "" } : null;
-    phase = cur ? "ready" : "lobby";
+    cur = q ? { id: q.id, vids: q.vids || [q.vid], title: q.title, by: q.by, at: q.at, bumped: q.bumped, singers: [q.by], dare: $("vDare").checked ? DARES[Math.floor(Math.random() * DARES.length)] : "" } : null;
+    phase = cur ? "ready" : "lobby"; movingIn = null;
+    if (cur) { chime(); waitFor(45); }
     update();
   }
   function countIn() {
     if (phase !== "ready") return;
-    phase = "count"; let n = 3;
+    clearTimers(); movingIn = null; phase = "count"; let n = 3;
     const tick = () => { if (!n) return play(); $("callHint").textContent = `Starting in ${n--}`; later(1000, tick); };
     update(); tick();
   }
@@ -213,7 +271,7 @@ function startTv() {
   for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3; }
   room.buffer = ir;
   voice.connect(limiter); voice.connect(echo); echo.connect(room); room.connect(limiter); limiter.connect(ctx.destination);
-  const mix = () => { voice.gain.value = $("vVoice").value / 100; echo.gain.value = $("vEcho").value / 100 * .6; if (ytReady) yt.setVolume(+$("vMusic").value); };
+  const mix = () => { voice.gain.value = $("vVoice").value / 100; echo.gain.value = $("vEcho").value / 100 * .6; if (ytReady) yt.setVolume(+$("vMusic").value); savePrefs({ vMusic: $("vMusic").value, vVoice: $("vVoice").value, vEcho: $("vEcho").value }); };
   for (const id of ["vMusic", "vVoice", "vEcho"]) $(id).oninput = mix;
   mix();
 
@@ -235,11 +293,11 @@ function startTv() {
       for (const r of call.peerConnection.getReceivers()) { try { r.jitterBufferTarget = 0; } catch {} try { r.playoutDelayHint = 0; } catch {} }
       // Chrome only feeds a remote stream to Web Audio while a media element holds it.
       const holder = new Audio(); holder.muted = true; holder.srcObject = stream; holder.play().catch(() => {});
-      const src = ctx.createMediaStreamSource(stream), hp = ctx.createBiquadFilter(), gain = ctx.createGain(), an = ctx.createAnalyser();
+      const src = ctx.createMediaStreamSource(stream), hp = ctx.createBiquadFilter(), gain = ctx.createGain(), auto = ctx.createGain(), an = ctx.createAnalyser();
       hp.type = "highpass"; hp.frequency.value = 100; gain.gain.value = p.gain ?? 1; an.fftSize = 2048; an.smoothingTimeConstant = .4;
       const notches = Array.from({ length: 5 }, () => { const f = ctx.createBiquadFilter(); f.type = "peaking"; f.Q.value = 12; f.gain.value = 0; return f; });
-      const chain = [src, hp, ...notches, gain, voice]; chain.reduce((a, b) => (a.connect(b), b)); hp.connect(an);
-      mics.set(p.gid, { call, holder, src, hp, gain, an, notches, n: 0, bin: -1, held: 0 });
+      const chain = [src, hp, ...notches, auto, gain, voice]; chain.reduce((a, b) => (a.connect(b), b)); hp.connect(an);
+      mics.set(p.gid, { call, holder, src, hp, gain, auto, an, notches, n: 0, bin: -1, held: 0 });
       if (phase === "ready" && p.gid === cur.by) countIn(); else update();
     });
     call.on("close", () => { if (mics.get(p.gid)?.call === call) { dropMic(p.gid); update(); } });
@@ -256,6 +314,8 @@ function startTv() {
     for (const [gid, k] of mics) {
       k.an.getFloatTimeDomainData(wave); let s = 0; for (const x of wave) s += x * x;
       k.level = Math.sqrt(s / wave.length);
+      // Evens out quiet and loud singers. It only listens while someone is singing, and moves slowly.
+      if (k.level > .015) { const g = k.auto.gain.value, want = Math.min(2.5, Math.max(.5, .12 / k.level)); k.auto.gain.value = g + (want - g) * (want < g ? .08 : .01); }
       const ball = document.querySelector(`#railSingers [data-g="${CSS.escape(gid)}"] .foam`);
       if (ball) ball.style.transform = `scale(${1 + Math.min(.35, k.level * 1.8)})`;
       k.an.getFloatFrequencyData(spec);
@@ -269,7 +329,7 @@ function startTv() {
 
   // Voices can leave through a different speaker than the song, which sidesteps AirPlay's delay.
   const canPick = typeof ctx.setSinkId === "function" && !!navigator.mediaDevices?.enumerateDevices;
-  if (!canPick) { $("outBox").hidden = true; $("outMsg").textContent = "This browser can't send voices to a separate speaker. Chrome on a computer can."; }
+  if (!canPick) { $("outBox").hidden = true; $("outMsg").textContent = "To fix it here, switch this device's sound from the TV to its own speakers and leave the picture on the TV. Or open this page in Chrome on a computer."; }
   $("outPick").onclick = async () => {
     try {
       // Browsers only list speakers by name after a mic permission.
@@ -277,23 +337,29 @@ function startTv() {
       const outs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audiooutput" && d.deviceId !== "communications");
       s.getTracks().forEach(t => t.stop());
       $("outSel").replaceChildren(...outs.map(d => el("option", { value: d.deviceId === "default" ? "" : d.deviceId }, d.label || "Speaker")));
-      $("outPick").hidden = true; $("outRow").hidden = false;
-      const own = outs.find(d => d.deviceId !== "default" && /built-?in|macbook|imac|mac mini|mac studio|internal/i.test(d.label));
+      $("outPick").hidden = true; $("outRow").hidden = false; $("airHelp").hidden = true;
+      const own = outs.find(d => d.deviceId !== "default" && /built-?in|macbook|imac|mac mini|mac studio|internal|realtek/i.test(d.label));
       if (own) { $("outSel").value = own.deviceId; await setOut(); }
       else $("outMsg").textContent = "Pick this computer's own speaker, not the TV.";
     } catch (e) { $("outMsg").textContent = e.name === "NotAllowedError" ? "Allow the microphone once so the browser can list your speakers." : "Couldn't list the speakers on this device."; }
   };
   async function setOut() {
     const label = $("outSel").selectedOptions[0]?.textContent;
-    try { await ctx.setSinkId($("outSel").value); $("outMsg").textContent = `Voices now play from ${label}.`; }
+    try { await ctx.setSinkId($("outSel").value); savePrefs({ sink: $("outSel").value, sinkName: label }); $("outMsg").textContent = `Voices now play from ${label}.`; }
     catch { $("outMsg").textContent = `${label} didn't accept the sound. Try another.`; }
   }
   $("outSel").onchange = setOut;
+  // Asked once per browser. AirPlay users go straight to the fix.
+  $("sndWired").onclick = () => { savePrefs({ sound: "wired" }); $("setup").close(); };
+  $("sndAir").onclick = () => { savePrefs({ sound: "air" }); $("setup").close(); $("help").showModal(); if (canPick) $("outPick").click(); };
+  if (!prefs.sound) $("setup").showModal();
+  else if (prefs.sink && canPick) ctx.setSinkId(prefs.sink).then(() => { $("outMsg").textContent = `Voices play from ${prefs.sinkName}.`; }, () => notice("Voices are back on the main speaker. Open Settings to move them.", 9000));
 
   // Live delay readout, from what the browser reports.
+  let warned = false;
   setInterval(async () => {
     const k = mics.get(cur?.by) || [...mics.values()][0];
-    $("bDelay").hidden = !k; if (!k) { $("delayMore").textContent = ""; return; }
+    if (!k) { $("delayMore").textContent = ""; return; }
     try {
       const all = await k.call.peerConnection.getStats(), by = new Map(); all.forEach(s => by.set(s.id, s));
       let buffer = 0, rtt = 0, relay = false;
@@ -308,7 +374,7 @@ function startTv() {
         }
       }
       const link = Math.round(20 + rtt / 2 + buffer), out = Math.round(1000 * (ctx.outputLatency || ctx.baseLatency || 0));
-      $("bDelay").textContent = `Voice delay: ${link + out} ms or more`;
+      if (out > 150 && !warned && !prefs.sink) { warned = true; notice("The speaker is playing voices late. Open Settings, then Fix late voices.", 12000); }
       $("delayMore").textContent = `Right now: about ${link} ms from phone to this screen, and ${out} ms reported by the speaker. AirPlay often adds more than it reports.` + (relay ? " The phone is connecting the long way round the internet. Put it on the same Wi-Fi as this screen." : "");
     } catch {}
   }, 2000);
@@ -328,7 +394,7 @@ function startTv() {
       $("callDare").hidden = vote || !cur.dare; $("callDare").textContent = `Your dare: ${cur.dare}`;
       if (vote) $("callHint").textContent = "Score it on your phone. You have 15 seconds.";
       if (phase === "blocked") $("callHint").textContent = `YouTube only allows this video on its own site (code ${cur.code}). Open it there and keep singing, or skip.`;
-      if (phase === "ready") $("callHint").textContent = online(players.get(cur.by)) ? "Tap “Turn on my mic” on your phone to start." : `${nameOf(cur.by)}'s phone is asleep. Wake it up, or skip.`;
+      if (phase === "ready") $("callHint").textContent = (online(players.get(cur.by)) ? "Tap “Turn on my mic” on your phone to start." : `${nameOf(cur.by)}'s phone is asleep. Unlock it to start.`) + (movingIn != null && movingIn < 20 ? ` Next singer in ${movingIn}.` : "");
     }
     if (phase === "result") {
       $("resWho").textContent = `${result.names} sang ${result.title}`;
@@ -350,6 +416,8 @@ function startTv() {
   $("bPlay").onclick = togglePause;
   $("bSkip").onclick = () => phase === "vote" ? showResult() : cur?.ext && phase === "play" ? songOver() : next();
   $("bNoMic").onclick = countIn;
+  $("bExtEnd").onclick = songOver;
+  addEventListener("keydown", e => { if (e.code === "Space" && !e.target.closest?.("button,input,select,dialog,summary")) { e.preventDefault(); togglePause(); } });
   $("bFull").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
   $("bHelp").onclick = () => $("help").showModal();
   addEventListener("pointerdown", () => ctx.resume());

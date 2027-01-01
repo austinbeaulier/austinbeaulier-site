@@ -54,7 +54,7 @@ function startPhone(code) {
 
   /* ---------- Songs ---------- */
   const key = s => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]/g, "");
-  function addSong(vids, title) { if (send({ t: "add", vids: [].concat(vids), title })) { $("q").value = ""; $("pasteIn").value = ""; listSongs(); scrollTo(0, 0); } }
+  function addSong(vids, title) { if (send({ t: "add", vid: [].concat(vids)[0], vids: [].concat(vids), title })) { $("q").value = ""; $("pasteIn").value = ""; pasteLabel(); listSongs(); scrollTo(0, 0); } }
   const songRow = (vid, title, sub, img) => el("li", {}, img ? el("img", { src: img, alt: "", loading: "lazy" }) : null, el("div", {}, el("b", {}, title), sub),
     el("button", { class: "btn yellow", "aria-label": `Sing ${title}`, onclick: () => addSong(vid, sub && !img ? `${title} by ${sub}` : title) }, "Sing"));
   let searchT, canSearch = true, showAll = false;
@@ -64,7 +64,8 @@ function startPhone(code) {
     const short = !raw && !showAll;
     $("songs").replaceChildren(...(short ? hits.slice(0, 10) : hits).map(([t, a, ...v]) => songRow(v, t, a)),
       short ? el("li", {}, el("button", { class: "btn white", onclick: () => { showAll = true; listSongs(); } }, `Show all ${hits.length} songs`)) : "");
-    $("ytFind").hidden = false; $("ytRes").replaceChildren();
+    if (!hits.length) $("songs").replaceChildren(el("li", {}, "Not in our list. Get it from YouTube below."));
+    $("ytRes").replaceChildren();
     $("ytOpen").href = "https://www.youtube.com/results?search_query=" + encodeURIComponent((raw ? raw + " " : "") + "karaoke");
     $("ytOpen").textContent = raw ? `Find “${raw.slice(0, 24)}” on YouTube` : "Search YouTube";
     clearTimeout(searchT);
@@ -80,8 +81,12 @@ function startPhone(code) {
     } catch {}
   }
   $("q").oninput = listSongs;
+  const pasteLabel = () => $("pasteGo").textContent = $("pasteIn").value ? "Add" : "Paste";
+  $("pasteIn").oninput = pasteLabel;
   $("pasteForm").onsubmit = async e => {
-    e.preventDefault(); const vid = videoId($("pasteIn").value);
+    e.preventDefault();
+    if (!$("pasteIn").value) { try { $("pasteIn").value = await navigator.clipboard.readText(); } catch { $("pasteIn").focus(); } pasteLabel(); if (!$("pasteIn").value) return; }
+    const vid = videoId($("pasteIn").value); if (!vid) { $("pasteIn").value = ""; pasteLabel(); }
     if (!vid) return toast("That isn't a YouTube video link. In YouTube, tap Share, then Copy link.");
     let title = $("q").value.trim();
     try { const j = await (await fetch("https://noembed.com/embed?url=" + encodeURIComponent("https://www.youtube.com/watch?v=" + vid), { signal: AbortSignal.timeout(2500) })).json(); if (j.title) title = j.title; else if (/^40[13]/.test(j.error)) return toast("YouTube only allows that video on its own site. Pick another version."); } catch {}
@@ -90,8 +95,9 @@ function startPhone(code) {
 
   /* ---------- Microphone ---------- */
   let stream = null, call = null, actx = null, an = null, muted = false, opening = false;
+  let wantMic = false, reopenT = null; // after a dropped connection the mic comes back by itself
   async function openMic() {
-    if (opening) return; opening = true; $("micGo").disabled = true; $("micMsg").textContent = "Turning on your mic";
+    if (opening) return; opening = true; $("micGo").disabled = true; $("micMsg").textContent = "Tap Allow if your phone asks"; if (conn?.open) conn.send({ t: "opening" });
     try {
       closeMic();
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("none");
@@ -102,11 +108,11 @@ function startPhone(code) {
       muted = false; const c = call = peer.call(PREFIX + code, stream);
       c.on("close", () => { if (call === c) { closeMic(); render(); } });
       an = actx.createAnalyser(); an.fftSize = 1024; actx.createMediaStreamSource(stream).connect(an); meter();
-      send({ t: "gain", v: $("micGain").value / 100 }); keepAwake();
-      setTimeout(() => { if (call === c && !state?.cur?.live.includes(gid)) { closeMic(); render(); $("micMsg").textContent = "The TV didn't get your mic. Join the same Wi-Fi as the TV and try again."; } }, 12000);
+      wantMic = true; keepAwake();
+      setTimeout(() => { if (call === c && !state?.cur?.live.includes(gid)) { wantMic = false; closeMic(); render(); $("micMsg").textContent = "The TV didn't get your mic. Join the same Wi-Fi as the TV and try again."; } }, 12000);
       render();
     } catch (e) {
-      closeMic(); render();
+      wantMic = false; closeMic(); render();
       $("micMsg").textContent = e.name === "NotAllowedError" ? "Your browser blocked the mic. On iPhone, tap the page menu in the address bar, then Website Settings, and set Microphone to Allow."
         : e.message === "link" ? "Lost the TV for a second. Try again." : "No mic available here. Open this page in Safari or Chrome.";
     } finally { opening = false; $("micGo").disabled = false; }
@@ -125,9 +131,13 @@ function startPhone(code) {
   $("micGo").onclick = openMic;
   $("micMute").onclick = () => { muted = !muted; stream?.getAudioTracks().forEach(t => t.enabled = !muted); render(); };
   $("micPause").onclick = () => send({ t: "pause" });
-  $("micEnd").onclick = () => send({ t: "end" });
-  $("micPass").onclick = () => send({ t: "pass" });
-  $("micGain").oninput = e => conn?.open && conn.send({ t: "gain", v: e.target.value / 100 });
+  // Easy to brush with a cheek mid-song, so these two ask for a second tap.
+  function twice(btn, ask, go) {
+    let t = null;
+    btn.onclick = () => { if (t) { clearTimeout(t); t = null; btn.dataset.ask = ""; go(); return render(); } btn.dataset.ask = btn.textContent = ask; t = setTimeout(() => { t = null; btn.dataset.ask = ""; render(); }, 2500); };
+  }
+  twice($("micEnd"), "Tap again to end", () => send({ t: "end" }));
+  twice($("micPass"), "Tap again to skip", () => send({ t: "pass" }));
   $("micDare").onclick = () => state?.cur?.by === gid && send({ t: "nodare" });
 
   /* ---------- Cheering and votes ---------- */
@@ -138,18 +148,21 @@ function startPhone(code) {
     status(); const s = state; if (!joined || !s) { $("now").textContent = "Finding the TV"; return; }
     const c = s.cur, onStage = c && ON_STAGE.includes(s.phase), me = onStage && c.singers.includes(gid);
     const live = !!stream && me && c.live.includes(gid);
-    if (!me && stream) closeMic();
+    if (!me) { wantMic = false; if (stream) closeMic(); }
+    clearTimeout(reopenT);
+    if (me && wantMic && !stream && conn?.open) reopenT = setTimeout(() => { if (wantMic && !stream && conn?.open && !document.hidden) openMic(); }, 1200);
+    document.title = me ? "You're up! Pass the Mic" : "Pass the Mic";
     if (me && $("pMic").hidden) { navigator.vibrate?.([200, 100, 200]); $("micMsg").textContent = ""; document.activeElement?.blur(); }
     $("pMic").hidden = !me; $("pMic").classList.toggle("live", live && !muted);
     if (me) {
       $("micSong").textContent = c.title; $("micDare").hidden = !c.dare; $("micDare").textContent = c.by === gid ? `Dare: ${c.dare} (tap to drop it)` : `Dare: ${c.dare}`;
       $("micGo").hidden = !!stream; $("micCtl").hidden = !live;
-      if (live) $("micMsg").textContent = muted ? "You're muted." : s.phase === "blocked" ? "Press Open it on YouTube on the big screen, or skip your turn." : s.phase === "play" ? "You're live. Sing into the bottom of your phone." : "Mic is on. Watch the TV.";
+      if (live) $("micMsg").textContent = muted ? "You're muted." : s.phase === "blocked" ? "Someone needs to press the yellow button on the big screen." : s.phase === "play" ? "You're live. Sing into the bottom of your phone." : "Mic is on. Watch the TV.";
       else if (stream) $("micMsg").textContent = "Connecting to the TV";
       $("micMute").textContent = muted ? "Unmute" : "Mute";
       $("micPause").hidden = s.phase !== "play" || c.ext; $("micPause").textContent = s.paused ? "Resume song" : "Pause song";
       $("micEnd").hidden = s.phase !== "play" || c.by !== gid;
-      $("micPass").hidden = c.by === gid && !["ready", "blocked"].includes(s.phase); $("micPass").textContent = c.by === gid ? "Skip my turn" : "Leave the duet";
+      $("micPass").hidden = c.by === gid && !["ready", "blocked"].includes(s.phase); $("micPass").textContent = $("micPass").dataset.ask || (c.by === gid ? "Skip my turn" : "Leave the duet"); $("micEnd").textContent = $("micEnd").dataset.ask || "End song";
     }
     if (s.phase === "vote" && !wasVote) myVote = 0; wasVote = s.phase === "vote";
     const now = $("now"), mine = s.queue.findIndex(x => x.by === gid);
@@ -160,7 +173,8 @@ function startPhone(code) {
     else if (onStage) now.replaceChildren(el("h2", {}, `${c.names} ${c.singers.length > 1 ? "are" : "is"} ${s.phase === "play" ? "singing" : "up"}`), el("p", {}, c.title),
       c.singers.length < 4 ? el("button", { class: "btn white", onclick: () => send({ t: "duet" }) }, "Sing with them") : null);
     else now.replaceChildren(el("h2", {}, "The stage is empty"), el("p", {}, "Pick a song and you're on."));
-    if (mine >= 0 && s.phase !== "vote") now.append(el("p", { style: "margin-top:10px;color:var(--yellow)" }, mine === 0 ? "You're next." : `${mine} ${mine === 1 ? "song" : "songs"} before yours.`));
+    if (mine >= 0 && s.phase !== "vote") { const x = s.queue[mine];
+      now.append(el("div", { class: "mine" }, el("span", {}, `${mine === 0 ? "You're next" : `${mine} ${mine === 1 ? "song" : "songs"} before you`}: ${x.title}`), el("button", { class: "btn white", "aria-label": `Remove ${x.title}`, onclick: () => send({ t: "remove", id: x.id }) }, "Remove"))); }
     $("cheer").hidden = s.phase !== "play" || me;
     $("pQueue").replaceChildren(...(s.queue.length ? s.queue.map(x => el("li", {}, el("div", {}, el("b", {}, x.title), x.name), x.by === gid ? el("button", { class: "btn white", "aria-label": `Remove ${x.title}`, onclick: () => send({ t: "remove", id: x.id }) }, "Remove") : null)) : [el("li", {}, "No songs waiting.")]));
     $("pTopH").hidden = !s.top.length;

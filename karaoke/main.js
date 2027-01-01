@@ -5,8 +5,10 @@
   else {
     $("home").hidden = false;
     // A tap is needed before browsers allow sound, so the party always starts with a button.
-    try { if (sessionStorage.ptmTv) $("startTv").textContent = "Pick up where we left off"; } catch {}
-    $("startTv").onclick = startTv;
+    const old = savedParty();
+    if (old) { $("startTv").textContent = `Carry on with party ${old.code}`; $("startNew").hidden = false; }
+    $("startTv").onclick = () => startTv();
+    $("startNew").onclick = () => startTv(true);
     $("codeForm").onsubmit = e => {
       e.preventDefault(); const c = $("codeIn").value.trim().toUpperCase();
       if (/^[A-Z]{5}$/.test(c)) { params.set("r", c); location.search = params; } else $("codeIn").focus();

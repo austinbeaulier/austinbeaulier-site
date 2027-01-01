@@ -21,7 +21,7 @@
   <div class="home-in">
     <h1 class="wipe big" data-t="Pass the Mic"></h1>
     <p class="lead">Karaoke where every phone is a microphone. Open this on the big screen, and everyone else scans the code.</p>
-    <button id="startTv" class="btn yellow xl">Start a party on this screen</button>
+    <div class="starts"><button id="startTv" class="btn yellow xl">Start a party on this screen</button><button id="startNew" class="btn quiet" hidden>Start a new party instead</button></div>
     <form id="codeForm" class="row">
       <label for="codeIn">Joining a party? Type the code on the TV</label>
       <div class="pair"><input id="codeIn" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE"><button class="btn white">Join</button></div>
@@ -31,7 +31,7 @@
 
 <!-- TV -->
 <main id="tv" hidden>
-  <section id="stage"><div id="video"><div id="yt"></div><div id="ext" hidden><p>The video is playing in the YouTube tab. Keep this page open, because it plays the voices. Press <b>End song</b> on the phone when it finishes.</p></div></div>
+  <section id="stage"><div id="video"><div id="yt"></div><div id="ext" hidden><p>The video is playing in the YouTube tab. Keep this page open, because it plays the voices. When the song finishes, come back here.</p><button id="bExtEnd" class="btn yellow xl">The song is over</button></div></div>
     <aside id="rail">
       <div id="railSingers"></div>
       <div id="railSong"></div>
@@ -82,26 +82,35 @@
     <button class="btn mini" id="bNoMic">Start without a mic</button>
     <label>Music <input type="range" id="vMusic" min="0" max="100" value="70"></label>
     <label>Voices <input type="range" id="vVoice" min="0" max="200" value="110"></label>
-    <label>Echo <input type="range" id="vEcho" min="0" max="100" value="25"></label>
-    <label class="chk"><input type="checkbox" id="vDare" checked> Dares</label>
+    <button class="btn mini" id="bHelp">Settings</button>
     <button class="btn mini" id="bFull">Full screen</button>
-    <button class="btn mini" id="bHelp">Fix voice delay</button>
-    <span id="bDelay" hidden></span>
   </div>
 
+  <dialog id="setup">
+    <h2>Where will the sound play?</h2>
+    <div class="choices">
+      <button class="btn yellow" id="sndWired">This computer's own speakers</button>
+      <button class="btn yellow" id="sndAir">A TV, sound bar, AirPlay or Bluetooth</button>
+    </div>
+  </dialog>
+
   <dialog id="help">
-    <h2>Fix voice delay</h2>
-    <p>AirPlay and Bluetooth hold sound back before playing it. Play the voices from this computer or a speaker wired to it, and they arrive right away. The song can stay on the TV.</p>
+    <h2>Sound</h2>
+    <p id="airHelp">TVs, sound bars, AirPlay and Bluetooth play sound a little late. Let the voices play from this computer instead. The song can stay on the big speakers.</p>
     <div id="outBox">
-      <button class="btn yellow" id="outPick" type="button">Choose a speaker for voices</button>
+      <button class="btn yellow" id="outPick" type="button">Fix late voices</button>
       <label id="outRow" hidden>Voices play from <select id="outSel"></select></label>
     </div>
     <p id="outMsg" role="status"></p>
-    <p id="delayMore"></p>
-    <p><b>No choice here?</b> Use an HDMI cable, or switch this device's sound from the TV to its own speakers.</p>
-    <p><b>If it squeals:</b> move the phone away from the speaker, then turn Voices down.</p>
-    <p><b>Phones won't connect:</b> put them on the same Wi-Fi as this screen. Guest networks often block it.</p>
-    <form method="dialog"><button class="btn yellow">Got it</button></form>
+    <label class="set">Echo on voices <input type="range" id="vEcho" min="0" max="100" value="20"></label>
+    <label class="set">Give each singer a dare <input type="checkbox" id="vDare"></label>
+    <details><summary>Something not working?</summary>
+      <p><b>Voices squeal:</b> move the phone away from the speaker, then turn Voices down.</p>
+      <p><b>Phones won't connect:</b> put them on the same Wi-Fi as this screen. Guest networks often block it.</p>
+      <p><b>Voices still late:</b> turn on game mode on the TV and sound bar, or connect the speaker with an audio cable instead of HDMI.</p>
+      <p id="delayMore"></p>
+    </details>
+    <form method="dialog"><button class="btn yellow">Done</button></form>
   </dialog>
 </main>
 
@@ -123,15 +132,15 @@
     <div class="find">
       <label for="q">Pick a song</label>
       <input id="q" type="search" placeholder="Song or artist" autocomplete="off" enterkeyhint="search">
-      <div id="ytFind" hidden>
+      <ul id="songs" class="songs"></ul>
+      <div id="ytFind">
         <div id="ytRes"></div>
         <div id="ytPaste">
-          <p>Want a different song? Find a karaoke version on YouTube, tap Share, then Copy link, and paste it here.</p>
-          <a id="ytOpen" class="btn white" target="_blank" rel="noopener">Search YouTube</a>
-          <form id="pasteForm" class="pair"><input id="pasteIn" inputmode="url" autocomplete="off" aria-label="YouTube link" placeholder="Paste YouTube link"><button class="btn yellow">Add</button></form>
+          <h3>Any song on YouTube</h3>
+          <ol class="steps"><li><a id="ytOpen" class="btn white" target="_blank" rel="noopener">Search YouTube</a></li><li>On the video, tap Share, then Copy link.</li>
+          <li><form id="pasteForm" class="pair"><input id="pasteIn" inputmode="url" autocomplete="off" aria-label="YouTube link" placeholder="YouTube link"><button id="pasteGo" class="btn yellow">Paste</button></form></li></ol>
         </div>
       </div>
-      <ul id="songs" class="songs"></ul>
     </div>
     <div class="lists">
       <h2>Up next</h2><ol id="pQueue" class="songs"></ol>
@@ -152,7 +161,6 @@
         <button id="micPause" class="btn white">Pause song</button>
         <button id="micEnd" class="btn white">End song</button>
       </div>
-      <label id="micGainL">Mic level <input id="micGain" type="range" min="20" max="300" value="100"></label>
       <button id="micPass" class="btn quiet">Skip my turn</button>
     </div>
   </section>
