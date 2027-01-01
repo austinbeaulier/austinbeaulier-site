@@ -54,7 +54,7 @@ function startPhone(code) {
 
   /* ---------- Songs ---------- */
   const key = s => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]/g, "");
-  function addSong(vid, title) { if (send({ t: "add", vid, title })) { $("q").value = ""; $("pasteIn").value = ""; listSongs(); scrollTo(0, 0); } }
+  function addSong(vids, title) { if (send({ t: "add", vids: [].concat(vids), title })) { $("q").value = ""; $("pasteIn").value = ""; listSongs(); scrollTo(0, 0); } }
   const songRow = (vid, title, sub, img) => el("li", {}, img ? el("img", { src: img, alt: "", loading: "lazy" }) : null, el("div", {}, el("b", {}, title), sub),
     el("button", { class: "btn yellow", "aria-label": `Sing ${title}`, onclick: () => addSong(vid, sub && !img ? `${title} by ${sub}` : title) }, "Sing"));
   let searchT, canSearch = true, showAll = false;
@@ -62,7 +62,7 @@ function startPhone(code) {
     const raw = $("q").value.trim(), words = key(raw).split(" ").filter(Boolean);
     const hits = SONGS.filter(([t, a]) => words.every(w => key(t + " " + a).includes(w)));
     const short = !raw && !showAll;
-    $("songs").replaceChildren(...(short ? hits.slice(0, 10) : hits).map(([t, a, v]) => songRow(v, t, a)),
+    $("songs").replaceChildren(...(short ? hits.slice(0, 10) : hits).map(([t, a, ...v]) => songRow(v, t, a)),
       short ? el("li", {}, el("button", { class: "btn white", onclick: () => { showAll = true; listSongs(); } }, `Show all ${hits.length} songs`)) : "");
     $("ytFind").hidden = false; $("ytRes").replaceChildren();
     $("ytOpen").href = "https://www.youtube.com/results?search_query=" + encodeURIComponent((raw ? raw + " " : "") + "karaoke");
@@ -84,7 +84,7 @@ function startPhone(code) {
     e.preventDefault(); const vid = videoId($("pasteIn").value);
     if (!vid) return toast("That isn't a YouTube video link. In YouTube, tap Share, then Copy link.");
     let title = $("q").value.trim();
-    try { const j = await (await fetch("https://noembed.com/embed?url=" + encodeURIComponent("https://www.youtube.com/watch?v=" + vid), { signal: AbortSignal.timeout(2500) })).json(); if (j.title) title = j.title; } catch {}
+    try { const j = await (await fetch("https://noembed.com/embed?url=" + encodeURIComponent("https://www.youtube.com/watch?v=" + vid), { signal: AbortSignal.timeout(2500) })).json(); if (j.title) title = j.title; else if (/^40[13]/.test(j.error)) return toast("YouTube only allows that video on its own site. Pick another version."); } catch {}
     addSong(vid, title || "YouTube song");
   };
 
@@ -136,7 +136,7 @@ function startPhone(code) {
   /* ---------- Drawing ---------- */
   function render() {
     status(); const s = state; if (!joined || !s) { $("now").textContent = "Finding the TV"; return; }
-    const c = s.cur, onStage = c && ["ready", "count", "play"].includes(s.phase), me = onStage && c.singers.includes(gid);
+    const c = s.cur, onStage = c && ON_STAGE.includes(s.phase), me = onStage && c.singers.includes(gid);
     const live = !!stream && me && c.live.includes(gid);
     if (!me && stream) closeMic();
     if (me && $("pMic").hidden) { navigator.vibrate?.([200, 100, 200]); $("micMsg").textContent = ""; document.activeElement?.blur(); }
@@ -144,12 +144,12 @@ function startPhone(code) {
     if (me) {
       $("micSong").textContent = c.title; $("micDare").hidden = !c.dare; $("micDare").textContent = c.by === gid ? `Dare: ${c.dare} (tap to drop it)` : `Dare: ${c.dare}`;
       $("micGo").hidden = !!stream; $("micCtl").hidden = !live;
-      if (live) $("micMsg").textContent = muted ? "You're muted." : s.phase === "play" ? "You're live. Sing into the bottom of your phone." : "Mic is on. Watch the TV.";
+      if (live) $("micMsg").textContent = muted ? "You're muted." : s.phase === "blocked" ? "Press Open it on YouTube on the big screen, or skip your turn." : s.phase === "play" ? "You're live. Sing into the bottom of your phone." : "Mic is on. Watch the TV.";
       else if (stream) $("micMsg").textContent = "Connecting to the TV";
       $("micMute").textContent = muted ? "Unmute" : "Mute";
-      $("micPause").hidden = s.phase !== "play"; $("micPause").textContent = s.paused ? "Resume song" : "Pause song";
+      $("micPause").hidden = s.phase !== "play" || c.ext; $("micPause").textContent = s.paused ? "Resume song" : "Pause song";
       $("micEnd").hidden = s.phase !== "play" || c.by !== gid;
-      $("micPass").hidden = c.by === gid && s.phase !== "ready"; $("micPass").textContent = c.by === gid ? "Skip my turn" : "Leave the duet";
+      $("micPass").hidden = c.by === gid && !["ready", "blocked"].includes(s.phase); $("micPass").textContent = c.by === gid ? "Skip my turn" : "Leave the duet";
     }
     if (s.phase === "vote" && !wasVote) myVote = 0; wasVote = s.phase === "vote";
     const now = $("now"), mine = s.queue.findIndex(x => x.by === gid);

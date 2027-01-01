@@ -46,8 +46,9 @@ function startTv() {
 
   const ACTIONS = {
     add(p, m) {
-      if (!isVid(m.vid) || queue.filter(x => x.by === p.gid).length >= 5) return say(p, "You already have 5 songs waiting.");
-      const item = { id: crypto.randomUUID(), vid: m.vid, title: clean(m.title, 90) || "YouTube song", by: p.gid, at: Date.now() };
+      const vids = (Array.isArray(m.vids) ? m.vids : [m.vid]).filter(isVid).slice(0, 6);
+      if (!vids.length || queue.filter(x => x.by === p.gid).length >= 5) return say(p, "You already have 5 songs waiting.");
+      const item = { id: crypto.randomUUID(), vids, title: clean(m.title, 90) || "YouTube song", by: p.gid, at: Date.now() };
       if (p.redo) { p.redo = false; item.first = true; }
       queue.push(item); sortQueue();
       say(p, item.first ? "Added. You're next." : "Added to the queue.");
@@ -55,12 +56,12 @@ function startTv() {
     },
     remove(p, m) { queue = queue.filter(x => !(x.id === m.id && x.by === p.gid)); sortQueue(); update(); },
     pass(p) {
-      if (!cur || !["ready", "count", "play"].includes(phase) || !cur.singers.includes(p.gid)) return;
+      if (!cur || !ON_STAGE.includes(phase) || !cur.singers.includes(p.gid)) return;
       if (cur.singers.length > 1 && cur.by !== p.gid) { cur.singers = cur.singers.filter(g => g !== p.gid); dropMic(p.gid); update(); }
-      else if (phase === "ready") next();
+      else if (phase === "ready" || phase === "blocked") next();
     },
     duet(p) {
-      if (!cur || !["ready", "count", "play"].includes(phase) || cur.singers.includes(p.gid)) return;
+      if (!cur || !ON_STAGE.includes(phase) || cur.singers.includes(p.gid)) return;
       if (cur.singers.length >= 4) return say(p, "All 4 mics are taken.");
       cur.singers.push(p.gid); update();
     },
@@ -110,7 +111,7 @@ function startTv() {
 
   function view() {
     return { t: "state", phase, paused, left: Math.max(0, endsAt - Date.now()),
-      cur: cur && { title: cur.title, by: cur.by, singers: cur.singers, names: singerNames(), dare: cur.dare, live: [...mics.keys()] },
+      cur: cur && { title: cur.title, by: cur.by, singers: cur.singers, names: singerNames(), dare: cur.dare, live: [...mics.keys()], ext: !!cur.ext },
       result, queue: queue.map(x => ({ id: x.id, title: x.title, by: x.by, name: nameOf(x.by) })), top };
   }
   function update() {
@@ -130,7 +131,7 @@ function startTv() {
     try { yt?.stopVideo?.(); } catch {}
     cheers = 0; paused = false; result = null; votes = new Map(); $("float").replaceChildren(); notice("");
     const q = queue.shift(); sortQueue();
-    cur = q ? { id: q.id, vid: q.vid, title: q.title, by: q.by, at: q.at, singers: [q.by], dare: $("vDare").checked ? DARES[Math.floor(Math.random() * DARES.length)] : "" } : null;
+    cur = q ? { id: q.id, vids: q.vids || [q.vid], title: q.title, by: q.by, at: q.at, singers: [q.by], dare: $("vDare").checked ? DARES[Math.floor(Math.random() * DARES.length)] : "" } : null;
     phase = cur ? "ready" : "lobby";
     update();
   }
@@ -144,16 +145,18 @@ function startTv() {
     clearTimers(); phase = "play"; paused = false;
     if (!ytReady) { notice("Waiting for YouTube to load.", 0); phase = "ready"; update(); return later(1500, () => { phase = "count"; play(); }); }
     notice("");
-    yt.loadVideoById(cur.vid); yt.setVolume(+$("vMusic").value);
+    cur.tries = 0; loadVersion();
     later(5000, () => { if (phase === "play" && ![1, 2, 3].includes(yt.getPlayerState())) notice("Press play on the video to start.", 0); });
     update();
   }
+  function loadVersion() { yt.loadVideoById(cur.vids[cur.tries]); yt.setVolume(+$("vMusic").value); }
   function togglePause() {
-    if (phase !== "play") return;
+    if (phase !== "play" || cur.ext) return;
     paused ? yt.playVideo() : yt.pauseVideo();
   }
   function songOver() {
     if (phase !== "play") return;
+    if (cur.ext) try { ytTab?.close(); } catch {}
     clearTimers(); [...mics.keys()].forEach(dropMic); try { yt.stopVideo(); } catch {}
     notice("");
     if (!voters().length) return next();
@@ -167,12 +170,20 @@ function startTv() {
     if (score != null) top = [...top, { names: result.names, title: cur.title, score, cheers }].sort((a, b) => b.score - a.score || b.cheers - a.cheers).slice(0, 5);
     later(8000, next); update();
   }
-  function videoFailed() {
-    if (phase !== "play") return;
-    const p = players.get(cur.by), t = cur.title;
-    if (p) { p.redo = true; say(p, `YouTube won't play that version of "${t}" here. Pick another and you'll go next.`); }
-    next(); notice(`YouTube won't play that version of "${t}" here. ${p ? p.name + " can pick another." : ""}`, 9000);
+  // Many karaoke channels only allow playback on youtube.com. Try the song's other versions,
+  // then offer YouTube itself in a new tab. The mic stays on here either way.
+  function videoFailed(e) {
+    if (phase !== "play" || cur.ext) return;
+    console.log("YouTube refused", cur.vids[cur.tries], "code", e?.data);
+    if (++cur.tries < cur.vids.length) return loadVersion();
+    clearTimers(); notice(""); phase = "blocked"; cur.code = e?.data; update();
   }
+  let ytTab = null;
+  $("bExt").onclick = () => {
+    if (phase !== "blocked") return;
+    ytTab = window.open("https://www.youtube.com/watch?v=" + cur.vids[0], "_blank");
+    cur.ext = true; phase = "play"; update();
+  };
 
   /* ---------- YouTube ---------- */
   let yt = null, ytReady = false;
@@ -182,7 +193,7 @@ function startTv() {
       events: {
         onReady: () => { ytReady = true; yt.setVolume(+$("vMusic").value); },
         onStateChange: e => {
-          if (phase !== "play") return;
+          if (phase !== "play" || cur.ext) return;
           if (e.data === 0) return songOver();
           if (e.data === 1) notice("");
           if (e.data === 1 || e.data === 2) { const was = paused; paused = e.data === 2; if (was !== paused) update(); }
@@ -216,7 +227,7 @@ function startTv() {
   };
   function onCall(call) {
     const p = [...players.values()].find(x => x.conn?.peer === call.peer);
-    if (!p || !cur?.singers.includes(p.gid) || !["ready", "count", "play"].includes(phase)) return call.close();
+    if (!p || !cur?.singers.includes(p.gid) || !ON_STAGE.includes(phase)) return call.close();
     call.on("stream", stream => {
       if (mics.get(p.gid)?.call === call) return;
       if (!cur?.singers.includes(p.gid)) return call.close();
@@ -304,18 +315,19 @@ function startTv() {
 
   /* ---------- Drawing ---------- */
   function render() {
-    const show = { lobby: "lobby", ready: "call", count: "call", vote: "call", result: "result" }[phase];
+    const show = { lobby: "lobby", ready: "call", count: "call", blocked: "call", vote: "call", result: "result" }[phase];
     for (const id of ["lobby", "call", "result"]) $(id).hidden = id !== show;
-    $("bPlay").hidden = phase !== "play"; $("bPlay").textContent = paused ? "Play" : "Pause";
+    $("bPlay").hidden = phase !== "play" || cur.ext; $("bExt").hidden = phase !== "blocked"; $("ext").hidden = !cur?.ext; $("bPlay").textContent = paused ? "Play" : "Pause";
     $("bSkip").hidden = phase === "lobby"; $("bNoMic").hidden = phase !== "ready";
     $("crowd").replaceChildren(...[...players.values()].map(p => el("span", { class: online(p) ? "" : "off" }, foam(p.color), p.name)));
     $("board").replaceChildren(...top.map(t => el("div", {}, el("span", {}, `${t.names}: ${t.title}`), el("b", {}, t.score.toFixed(1)))));
     if (show === "call") {
       const vote = phase === "vote";
-      setWipe($("callName"), vote ? `How was ${singerNames()}?` : `${singerNames()}, you're up`);
+      setWipe($("callName"), phase === "blocked" ? "One more tap" : vote ? `How was ${singerNames()}?` : `${singerNames()}, you're up`);
       $("callSong").textContent = cur.title;
       $("callDare").hidden = vote || !cur.dare; $("callDare").textContent = `Your dare: ${cur.dare}`;
       if (vote) $("callHint").textContent = "Score it on your phone. You have 15 seconds.";
+      if (phase === "blocked") $("callHint").textContent = `YouTube only allows this video on its own site (code ${cur.code}). Open it there and keep singing, or skip.`;
       if (phase === "ready") $("callHint").textContent = online(players.get(cur.by)) ? "Tap “Turn on my mic” on your phone to start." : `${nameOf(cur.by)}'s phone is asleep. Wake it up, or skip.`;
     }
     if (phase === "result") {
@@ -336,7 +348,7 @@ function startTv() {
 
   /* ---------- Buttons ---------- */
   $("bPlay").onclick = togglePause;
-  $("bSkip").onclick = () => phase === "vote" ? showResult() : next();
+  $("bSkip").onclick = () => phase === "vote" ? showResult() : cur?.ext && phase === "play" ? songOver() : next();
   $("bNoMic").onclick = countIn;
   $("bFull").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
   $("bHelp").onclick = () => $("help").showModal();

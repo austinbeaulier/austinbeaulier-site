@@ -14,6 +14,7 @@ function el(tag, props = {}, ...kids) {
 const FOAMS = ["#ff5a4e", "#ffc21f", "#2fcf96", "#ff86c3", "#37b9ff", "#ff8a2b"];
 const foam = c => el("span", { class: "foam", style: `--c:${FOAMS.includes(c) ? c : FOAMS[0]}` });
 const clean = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const ON_STAGE = ["ready", "count", "play", "blocked"]; // phases where singers hold a mic
 const isVid = v => /^[\w-]{11}$/.test(v || "");
 
 // Accepts watch links, youtu.be, shorts, live, embed, music links, or text around a link.
