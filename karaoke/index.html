@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="/karaoke/style.css">
 </head>
 <body class="blue">
 
@@ -159,12 +159,21 @@
   <div id="toast" role="status" hidden></div>
 </main>
 
-<script src="songs.js"></script>
-<script src="qrcode.js"></script>
-<script src="peerjs.min.js"></script>
-<script src="common.js"></script>
-<script src="tv.js"></script>
-<script src="phone.js"></script>
-<script src="main.js"></script>
+<script>
+// If anything breaks, say so on the page instead of leaving it blank.
+addEventListener("error", e => {
+  const src = e.target && e.target.src;
+  if (src ? !src.includes("/karaoke/") : !e.message || /^Script error|ResizeObserver/.test(e.message)) return;
+  const p = document.getElementById("oops") || document.body.appendChild(Object.assign(document.createElement("p"), { id: "oops", style: "position:fixed;left:16px;right:16px;bottom:72px;z-index:99;padding:14px;background:#ffe03a;color:#07104f;border-radius:14px;font-weight:800" }));
+  p.textContent = "Something didn't load. Reload the page. (" + (src ? src.split("/").pop() : e.message) + ")";
+}, true);
+</script>
+<script src="/karaoke/songs.js"></script>
+<script src="/karaoke/qrcode.js"></script>
+<script src="/karaoke/peerjs.min.js"></script>
+<script src="/karaoke/common.js"></script>
+<script src="/karaoke/tv.js"></script>
+<script src="/karaoke/phone.js"></script>
+<script src="/karaoke/main.js"></script>
 </body>
 </html>
