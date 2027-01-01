@@ -84,13 +84,20 @@
     <label>Echo <input type="range" id="vEcho" min="0" max="100" value="25"></label>
     <label class="chk"><input type="checkbox" id="vDare" checked> Dares</label>
     <button class="btn mini" id="bFull">Full screen</button>
-    <button class="btn mini" id="bHelp">Sound tips</button>
+    <button class="btn mini" id="bHelp">Fix voice delay</button>
+    <span id="bDelay" hidden></span>
   </div>
 
   <dialog id="help">
-    <h2>Getting good sound</h2>
-    <p><b>Best setup:</b> a computer plugged into the TV with an HDMI cable.</p>
-    <p><b>Using AirPlay:</b> send the picture to the TV, but keep the sound on the computer or a speaker wired to it. Sound over AirPlay arrives late, so singers hear themselves behind the music. Bluetooth speakers do the same.</p>
+    <h2>Fix voice delay</h2>
+    <p>AirPlay and Bluetooth hold sound back before playing it. Play the voices from this computer or a speaker wired to it, and they arrive right away. The song can stay on the TV.</p>
+    <div id="outBox">
+      <button class="btn yellow" id="outPick" type="button">Choose a speaker for voices</button>
+      <label id="outRow" hidden>Voices play from <select id="outSel"></select></label>
+    </div>
+    <p id="outMsg" role="status"></p>
+    <p id="delayMore"></p>
+    <p><b>No choice here?</b> Use an HDMI cable, or switch this device's sound from the TV to its own speakers.</p>
     <p><b>If it squeals:</b> move the phone away from the speaker, then turn Voices down.</p>
     <p><b>Phones won't connect:</b> put them on the same Wi-Fi as this screen. Guest networks often block it.</p>
     <form method="dialog"><button class="btn yellow">Got it</button></form>

@@ -211,6 +211,7 @@ function startTv() {
     const pt = sdp.match(/a=rtpmap:(\d+) opus\/48000/i)?.[1]; if (!pt) return sdp;
     const want = "minptime=10;useinbandfec=1;usedtx=0;maxaveragebitrate=128000";
     const line = new RegExp(`a=fmtp:${pt} .*`);
+    sdp = sdp.replace(/a=ptime:\d+\r\n/g, "").replace(new RegExp(`(a=rtpmap:${pt} .*\r\n)`), "$1a=ptime:10\r\n");
     return line.test(sdp) ? sdp.replace(line, `a=fmtp:${pt} ${want}`) : sdp.replace(new RegExp(`(a=rtpmap:${pt} .*\\r\\n)`), `$1a=fmtp:${pt} ${want}\r\n`);
   };
   function onCall(call) {
@@ -254,6 +255,52 @@ function startTv() {
       if (k.held >= 12) { const f = k.notches[k.n++ % k.notches.length]; f.frequency.value = b * ctx.sampleRate / 2048; f.gain.value = -24; k.held = 0; }
     }
   }, 60);
+
+  // Voices can leave through a different speaker than the song, which sidesteps AirPlay's delay.
+  const canPick = typeof ctx.setSinkId === "function" && !!navigator.mediaDevices?.enumerateDevices;
+  if (!canPick) { $("outBox").hidden = true; $("outMsg").textContent = "This browser can't send voices to a separate speaker. Chrome on a computer can."; }
+  $("outPick").onclick = async () => {
+    try {
+      // Browsers only list speakers by name after a mic permission.
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const outs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audiooutput" && d.deviceId !== "communications");
+      s.getTracks().forEach(t => t.stop());
+      $("outSel").replaceChildren(...outs.map(d => el("option", { value: d.deviceId === "default" ? "" : d.deviceId }, d.label || "Speaker")));
+      $("outPick").hidden = true; $("outRow").hidden = false;
+      const own = outs.find(d => d.deviceId !== "default" && /built-?in|macbook|imac|mac mini|mac studio|internal/i.test(d.label));
+      if (own) { $("outSel").value = own.deviceId; await setOut(); }
+      else $("outMsg").textContent = "Pick this computer's own speaker, not the TV.";
+    } catch (e) { $("outMsg").textContent = e.name === "NotAllowedError" ? "Allow the microphone once so the browser can list your speakers." : "Couldn't list the speakers on this device."; }
+  };
+  async function setOut() {
+    const label = $("outSel").selectedOptions[0]?.textContent;
+    try { await ctx.setSinkId($("outSel").value); $("outMsg").textContent = `Voices now play from ${label}.`; }
+    catch { $("outMsg").textContent = `${label} didn't accept the sound. Try another.`; }
+  }
+  $("outSel").onchange = setOut;
+
+  // Live delay readout, from what the browser reports.
+  setInterval(async () => {
+    const k = mics.get(cur?.by) || [...mics.values()][0];
+    $("bDelay").hidden = !k; if (!k) { $("delayMore").textContent = ""; return; }
+    try {
+      const all = await k.call.peerConnection.getStats(), by = new Map(); all.forEach(s => by.set(s.id, s));
+      let buffer = 0, rtt = 0, relay = false;
+      for (const s of by.values()) {
+        if (s.type === "inbound-rtp" && s.kind === "audio") {
+          const n = s.jitterBufferEmittedCount - (k.n0 || 0); if (n > 0) buffer = 1000 * (s.jitterBufferDelay - (k.d0 || 0)) / n;
+          k.n0 = s.jitterBufferEmittedCount; k.d0 = s.jitterBufferDelay;
+        }
+        if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") {
+          rtt = 1000 * (s.currentRoundTripTime || 0);
+          relay = [s.localCandidateId, s.remoteCandidateId].some(id => by.get(id)?.candidateType === "relay");
+        }
+      }
+      const link = Math.round(20 + rtt / 2 + buffer), out = Math.round(1000 * (ctx.outputLatency || ctx.baseLatency || 0));
+      $("bDelay").textContent = `Voice delay: ${link + out} ms or more`;
+      $("delayMore").textContent = `Right now: about ${link} ms from phone to this screen, and ${out} ms reported by the speaker. AirPlay often adds more than it reports.` + (relay ? " The phone is connecting the long way round the internet. Put it on the same Wi-Fi as this screen." : "");
+    } catch {}
+  }, 2000);
 
   /* ---------- Drawing ---------- */
   function render() {
