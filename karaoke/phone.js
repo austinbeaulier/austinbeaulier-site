@@ -1,0 +1,172 @@
+// A guest's phone: join, pick songs, cheer, vote, and be the microphone.
+function startPhone(code) {
+  const store = { get(k) { try { return localStorage["ptm-" + k]; } catch {} }, set(k, v) { try { localStorage["ptm-" + k] = v; } catch {} } };
+  const gid = store.get("gid") || crypto.randomUUID(); store.set("gid", gid);
+  let name = store.get("name") || "", color = store.get("color") || FOAMS[Math.floor(Math.random() * FOAMS.length)];
+  let peer = null, conn = null, state = null, joined = false, lastPong = 0, myVote = 0, wasVote = false;
+  $("home").hidden = true; $("phone").hidden = false;
+
+  let toastT;
+  function toast(text) { $("toast").textContent = text; $("toast").hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $("toast").hidden = true, 4500); }
+  const send = m => { if (conn?.open) { conn.send(m); return true; } toast("Not connected to the TV yet. Try again in a second."); return false; };
+
+  /* ---------- Join ---------- */
+  $("nameIn").value = name;
+  $("foams").replaceChildren(...FOAMS.map((c, i) => el("button", { type: "button", "aria-label": ["Red", "Yellow", "Green", "Pink", "Blue", "Orange"][i], "aria-pressed": c === color, "data-c": c,
+    onclick: () => { color = c; for (const b of $("foams").children) b.setAttribute("aria-pressed", b.dataset.c === c); } }, foam(c))));
+  $("nameForm").onsubmit = e => {
+    e.preventDefault(); name = clean($("nameIn").value, 16); if (!name) return;
+    store.set("name", name); store.set("color", color); store.set("room", code);
+    $("meName").textContent = name; $("meBall").style.setProperty("--c", color); $("micFoam").style.setProperty("--c", color);
+    $("pJoin").hidden = true; $("pMain").hidden = false; joined = true; scrollTo(0, 0);
+    keepAwake(); connect(); render();
+  };
+
+  /* ---------- Connection, which heals itself after a lock or app switch ---------- */
+  let connecting = 0, tries = 0;
+  function connect() {
+    if (Date.now() - connecting < 9000) return;
+    connecting = Date.now(); tries++; closeMic(); status();
+    conn?.close(); conn = null; peer?.destroy();
+    const p = peer = new Peer(peerOptions());
+    p.on("open", () => {
+      const c = p.connect(PREFIX + code, { reliable: true, serialization: "json" });
+      c.on("open", () => { if (peer !== p) return; conn = c; connecting = 0; tries = 0; lastPong = Date.now(); c.send({ t: "hello", gid, name, color }); status(); });
+      c.on("data", m => { lastPong = Date.now(); if (m.t === "state") { state = m; render(); } else if (m.t === "toast") toast(clean(m.text, 200)); });
+      c.on("close", () => { if (conn === c) { conn = null; closeMic(); status(); render(); } });
+    });
+    p.on("error", e => { if (peer === p && !conn) { connecting = Math.min(connecting, Date.now() - 6500); if (e.type === "peer-unavailable") status("No party with that code. Is the TV on?"); } });
+  }
+  function status(text) {
+    $("link").textContent = text || (conn?.open ? `Party ${code}` : tries > 3 ? "Can't reach the TV. Try its Wi-Fi." : "Connecting");
+  }
+  setInterval(() => {
+    if (!joined || document.hidden) return;
+    if (conn?.open && Date.now() - lastPong < 12000) conn.send({ t: "ping" });
+    else { if (conn) { conn.close(); conn = null; connecting = 0; } connect(); }
+  }, 3000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !joined) return;
+    lastPong = Math.max(lastPong, Date.now() - 8000); // give it a moment, then rebuild
+    if (conn?.open) conn.send({ t: "ping" }); else { connecting = 0; connect(); }
+    const t = stream?.getAudioTracks()[0]; if (t && (t.muted || t.readyState === "ended")) openMic();
+  });
+
+  /* ---------- Songs ---------- */
+  const key = s => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]/g, "");
+  function addSong(vid, title) { if (send({ t: "add", vid, title })) { $("q").value = ""; $("pasteIn").value = ""; listSongs(); scrollTo(0, 0); } }
+  const songRow = (vid, title, sub, img) => el("li", {}, img ? el("img", { src: img, alt: "", loading: "lazy" }) : null, el("div", {}, el("b", {}, title), sub),
+    el("button", { class: "btn yellow", "aria-label": `Sing ${title}`, onclick: () => addSong(vid, sub && !img ? `${title} by ${sub}` : title) }, "Sing"));
+  let searchT, canSearch = true, showAll = false;
+  function listSongs() {
+    const raw = $("q").value.trim(), words = key(raw).split(" ").filter(Boolean);
+    const hits = SONGS.filter(([t, a]) => words.every(w => key(t + " " + a).includes(w)));
+    const short = !raw && !showAll;
+    $("songs").replaceChildren(...(short ? hits.slice(0, 10) : hits).map(([t, a, v]) => songRow(v, t, a)),
+      short ? el("li", {}, el("button", { class: "btn white", onclick: () => { showAll = true; listSongs(); } }, `Show all ${hits.length} songs`)) : "");
+    $("ytFind").hidden = false; $("ytRes").replaceChildren();
+    $("ytOpen").href = "https://www.youtube.com/results?search_query=" + encodeURIComponent((raw ? raw + " " : "") + "karaoke");
+    $("ytOpen").textContent = raw ? `Find “${raw.slice(0, 24)}” on YouTube` : "Search YouTube";
+    clearTimeout(searchT);
+    if (videoId(raw)) { $("q").value = ""; $("pasteIn").value = raw; listSongs(); return $("pasteForm").requestSubmit(); }
+    if (raw.length > 2 && canSearch) searchT = setTimeout(() => search(raw), 700);
+  }
+  async function search(raw) {
+    try {
+      const r = await fetch("/api/karaoke-search?q=" + encodeURIComponent(raw.toLowerCase()));
+      if (!r.ok) { if (r.status === 501 || r.status === 404) canSearch = false; return; }
+      const { items } = await r.json(); if ($("q").value.trim() !== raw) return;
+      $("ytRes").replaceChildren(el("ul", { class: "songs" }, ...items.filter(x => isVid(x.id)).map(x => songRow(x.id, clean(x.title, 90), clean(x.channel, 60), `https://i.ytimg.com/vi/${x.id}/mqdefault.jpg`))));
+    } catch {}
+  }
+  $("q").oninput = listSongs;
+  $("pasteForm").onsubmit = async e => {
+    e.preventDefault(); const vid = videoId($("pasteIn").value);
+    if (!vid) return toast("That isn't a YouTube video link. In YouTube, tap Share, then Copy link.");
+    let title = $("q").value.trim();
+    try { const j = await (await fetch("https://noembed.com/embed?url=" + encodeURIComponent("https://www.youtube.com/watch?v=" + vid), { signal: AbortSignal.timeout(2500) })).json(); if (j.title) title = j.title; } catch {}
+    addSong(vid, title || "YouTube song");
+  };
+
+  /* ---------- Microphone ---------- */
+  let stream = null, call = null, actx = null, an = null, muted = false, opening = false;
+  async function openMic() {
+    if (opening) return; opening = true; $("micGo").disabled = true; $("micMsg").textContent = "Turning on your mic";
+    try {
+      closeMic();
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("none");
+      // Made during the tap, which iPhones require. Call processing off: it mangles singing.
+      actx ||= new (window.AudioContext || window.webkitAudioContext)(); actx.resume();
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      if (!conn?.open || !peer) throw new Error("link");
+      muted = false; const c = call = peer.call(PREFIX + code, stream);
+      c.on("close", () => { if (call === c) { closeMic(); render(); } });
+      an = actx.createAnalyser(); an.fftSize = 1024; actx.createMediaStreamSource(stream).connect(an); meter();
+      send({ t: "gain", v: $("micGain").value / 100 }); keepAwake();
+      setTimeout(() => { if (call === c && !state?.cur?.live.includes(gid)) { closeMic(); render(); $("micMsg").textContent = "The TV didn't get your mic. Join the same Wi-Fi as the TV and try again."; } }, 12000);
+      render();
+    } catch (e) {
+      closeMic(); render();
+      $("micMsg").textContent = e.name === "NotAllowedError" ? "Your browser blocked the mic. On iPhone, tap the page menu in the address bar, then Website Settings, and set Microphone to Allow."
+        : e.message === "link" ? "Lost the TV for a second. Try again." : "No mic available here. Open this page in Safari or Chrome.";
+    } finally { opening = false; $("micGo").disabled = false; }
+  }
+  function closeMic() {
+    stream?.getTracks().forEach(t => t.stop()); stream = null; an = null;
+    const c = call; call = null; c?.close();
+  }
+  const buf = new Float32Array(1024);
+  function meter() {
+    if (!an) { $("micFoam").style.transform = ""; return; }
+    an.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x;
+    $("micFoam").style.transform = `scale(${1 + (muted ? 0 : Math.min(.16, Math.sqrt(s / buf.length) * 1.2))})`;
+    requestAnimationFrame(meter);
+  }
+  $("micGo").onclick = openMic;
+  $("micMute").onclick = () => { muted = !muted; stream?.getAudioTracks().forEach(t => t.enabled = !muted); render(); };
+  $("micPause").onclick = () => send({ t: "pause" });
+  $("micEnd").onclick = () => send({ t: "end" });
+  $("micPass").onclick = () => send({ t: "pass" });
+  $("micGain").oninput = e => conn?.open && conn.send({ t: "gain", v: e.target.value / 100 });
+  $("micDare").onclick = () => state?.cur?.by === gid && send({ t: "nodare" });
+
+  /* ---------- Cheering and votes ---------- */
+  $("cheer").replaceChildren(...[["👏", "Clap"], ["🔥", "Fire"], ["❤️", "Love"], ["😂", "Laugh"]].map(([e, l]) => el("button", { "aria-label": l, onclick: () => send({ t: "cheer", e }) }, e)));
+
+  /* ---------- Drawing ---------- */
+  function render() {
+    status(); const s = state; if (!joined || !s) { $("now").textContent = "Finding the TV"; return; }
+    const c = s.cur, onStage = c && ["ready", "count", "play"].includes(s.phase), me = onStage && c.singers.includes(gid);
+    const live = !!stream && me && c.live.includes(gid);
+    if (!me && stream) closeMic();
+    if (me && $("pMic").hidden) { navigator.vibrate?.([200, 100, 200]); $("micMsg").textContent = ""; document.activeElement?.blur(); }
+    $("pMic").hidden = !me; $("pMic").classList.toggle("live", live && !muted);
+    if (me) {
+      $("micSong").textContent = c.title; $("micDare").hidden = !c.dare; $("micDare").textContent = c.by === gid ? `Dare: ${c.dare} (tap to drop it)` : `Dare: ${c.dare}`;
+      $("micGo").hidden = !!stream; $("micCtl").hidden = !live;
+      if (live) $("micMsg").textContent = muted ? "You're muted." : s.phase === "play" ? "You're live. Sing into the bottom of your phone." : "Mic is on. Watch the TV.";
+      else if (stream) $("micMsg").textContent = "Connecting to the TV";
+      $("micMute").textContent = muted ? "Unmute" : "Mute";
+      $("micPause").hidden = s.phase !== "play"; $("micPause").textContent = s.paused ? "Resume song" : "Pause song";
+      $("micEnd").hidden = s.phase !== "play" || c.by !== gid;
+      $("micPass").hidden = c.by === gid && s.phase !== "ready"; $("micPass").textContent = c.by === gid ? "Skip my turn" : "Leave the duet";
+    }
+    if (s.phase === "vote" && !wasVote) myVote = 0; wasVote = s.phase === "vote";
+    const now = $("now"), mine = s.queue.findIndex(x => x.by === gid);
+    if (s.phase === "vote" && !c.singers.includes(gid)) now.replaceChildren(el("h2", {}, `How was ${c.names}?`), el("p", {}, "1 is brave, 5 is a star."),
+      el("div", { class: "stars" }, ...[1, 2, 3, 4, 5].map(v => el("button", { "aria-pressed": v === myVote, onclick: () => { if (send({ t: "vote", v })) { myVote = v; render(); } } }, String(v)))));
+    else if (s.phase === "vote") now.replaceChildren(el("h2", {}, "The room is scoring you"), el("p", {}, "Look at the TV."));
+    else if (s.phase === "result") now.replaceChildren(el("h2", {}, s.result.score == null ? "No votes" : `${s.result.score.toFixed(1)} out of 10`), el("p", {}, `${s.result.names} sang ${s.result.title}`));
+    else if (onStage) now.replaceChildren(el("h2", {}, `${c.names} ${c.singers.length > 1 ? "are" : "is"} ${s.phase === "play" ? "singing" : "up"}`), el("p", {}, c.title),
+      c.singers.length < 4 ? el("button", { class: "btn white", onclick: () => send({ t: "duet" }) }, "Sing with them") : null);
+    else now.replaceChildren(el("h2", {}, "The stage is empty"), el("p", {}, "Pick a song and you're on."));
+    if (mine >= 0 && s.phase !== "vote") now.append(el("p", { style: "margin-top:10px;color:var(--yellow)" }, mine === 0 ? "You're next." : `${mine} ${mine === 1 ? "song" : "songs"} before yours.`));
+    $("cheer").hidden = s.phase !== "play" || me;
+    $("pQueue").replaceChildren(...(s.queue.length ? s.queue.map(x => el("li", {}, el("div", {}, el("b", {}, x.title), x.name), x.by === gid ? el("button", { class: "btn white", "aria-label": `Remove ${x.title}`, onclick: () => send({ t: "remove", id: x.id }) }, "Remove") : null)) : [el("li", {}, "No songs waiting.")]));
+    $("pTopH").hidden = !s.top.length;
+    $("pTop").replaceChildren(...s.top.map(t => el("li", {}, el("div", {}, el("b", {}, t.names), t.title), el("b", {}, t.score.toFixed(1)))));
+  }
+  listSongs();
+  if (name && store.get("room") === code) $("nameForm").requestSubmit(); // came back after a reload
+  window.ptmPhone = { state: () => state }; // for testing
+}

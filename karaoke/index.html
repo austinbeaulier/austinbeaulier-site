@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#1b34d8">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="Pass the Mic">
+<meta property="og:description" content="Karaoke where every phone is a microphone. Scan the code, pick a song, sing.">
+<title>Pass the Mic: phone karaoke</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="blue">
+
+<!-- Landing -->
+<main id="home" hidden>
+  <div class="home-in">
+    <h1 class="wipe big" data-t="Pass the Mic"></h1>
+    <p class="lead">Karaoke where every phone is a microphone. Open this on the big screen, and everyone else scans the code.</p>
+    <button id="startTv" class="btn yellow xl">Start a party on this screen</button>
+    <form id="codeForm" class="row">
+      <label for="codeIn">Joining a party? Type the code on the TV</label>
+      <div class="pair"><input id="codeIn" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE"><button class="btn white">Join</button></div>
+    </form>
+  </div>
+</main>
+
+<!-- TV -->
+<main id="tv" hidden>
+  <section id="stage"><div id="video"><div id="yt"></div></div>
+    <aside id="rail">
+      <div id="railSingers"></div>
+      <div id="railSong"></div>
+      <div id="float" aria-hidden="true"></div>
+      <div class="rail-foot">
+        <div><strong>Up next</strong><ol id="railNext"></ol></div>
+        <div class="railjoin"><div class="qr" data-qr></div><span data-code class="code"></span></div>
+      </div>
+    </aside>
+  </section>
+
+  <section id="lobby" class="screen">
+    <div class="lob-l">
+      <h1 class="wipe big" data-t="Pass the Mic"></h1>
+      <ul class="how"><li>Scan the code with your phone</li><li>Pick a song</li><li>Sing into your phone when you're up</li></ul>
+      <div id="crowd" class="crowd"></div>
+      <div id="board" class="board"></div>
+    </div>
+    <div class="lob-r">
+      <div class="qr" data-qr></div>
+      <p class="joinat"><span data-host></span><br>Code <b class="code" data-code></b></p>
+    </div>
+  </section>
+
+  <section id="call" class="screen" hidden>
+    <div class="call-in">
+      <h2 id="callName" class="wipe big"></h2>
+      <p id="callSong" class="callsong"></p>
+      <p id="callDare" class="dare" hidden></p>
+      <p id="callHint" class="lead"></p>
+    </div>
+  </section>
+
+  <section id="result" class="screen" hidden>
+    <div class="call-in">
+      <p id="resWho" class="callsong"></p>
+      <div id="resScore" class="score"></div>
+      <p id="resNote" class="lead"></p>
+    </div>
+  </section>
+
+  <div id="notice" role="status" hidden></div>
+
+  <div id="bar">
+    <button class="btn mini" id="bPlay">Pause</button>
+    <button class="btn mini" id="bSkip">Skip</button>
+    <button class="btn mini" id="bNoMic">Start without a mic</button>
+    <label>Music <input type="range" id="vMusic" min="0" max="100" value="70"></label>
+    <label>Voices <input type="range" id="vVoice" min="0" max="200" value="110"></label>
+    <label>Echo <input type="range" id="vEcho" min="0" max="100" value="25"></label>
+    <label class="chk"><input type="checkbox" id="vDare" checked> Dares</label>
+    <button class="btn mini" id="bFull">Full screen</button>
+    <button class="btn mini" id="bHelp">Sound tips</button>
+  </div>
+
+  <dialog id="help">
+    <h2>Getting good sound</h2>
+    <p><b>Best setup:</b> a computer plugged into the TV with an HDMI cable.</p>
+    <p><b>Using AirPlay:</b> send the picture to the TV, but keep the sound on the computer or a speaker wired to it. Sound over AirPlay arrives late, so singers hear themselves behind the music. Bluetooth speakers do the same.</p>
+    <p><b>If it squeals:</b> move the phone away from the speaker, then turn Voices down.</p>
+    <p><b>Phones won't connect:</b> put them on the same Wi-Fi as this screen. Guest networks often block it.</p>
+    <form method="dialog"><button class="btn yellow">Got it</button></form>
+  </dialog>
+</main>
+
+<!-- Phone -->
+<main id="phone" hidden>
+  <section id="pJoin" class="pad">
+    <h1 class="wipe" data-t="Pass the Mic"></h1>
+    <form id="nameForm">
+      <label for="nameIn">What should we call you?</label>
+      <input id="nameIn" maxlength="16" autocomplete="nickname" placeholder="Your name" required>
+      <fieldset><legend>Pick your mic</legend><div id="foams"></div></fieldset>
+      <button class="btn yellow xl">Join the party</button>
+    </form>
+  </section>
+
+  <section id="pMain" hidden>
+    <header><span id="meBall" class="foam"></span><b id="meName"></b><span id="link" class="link"></span></header>
+    <div id="now" class="now"></div>
+    <div class="find">
+      <label for="q">Pick a song</label>
+      <input id="q" type="search" placeholder="Song or artist" autocomplete="off" enterkeyhint="search">
+      <div id="ytFind" hidden>
+        <div id="ytRes"></div>
+        <div id="ytPaste">
+          <p>Want a different song? Find a karaoke version on YouTube, tap Share, then Copy link, and paste it here.</p>
+          <a id="ytOpen" class="btn white" target="_blank" rel="noopener">Search YouTube</a>
+          <form id="pasteForm" class="pair"><input id="pasteIn" inputmode="url" autocomplete="off" aria-label="YouTube link" placeholder="Paste YouTube link"><button class="btn yellow">Add</button></form>
+        </div>
+      </div>
+      <ul id="songs" class="songs"></ul>
+    </div>
+    <div class="lists">
+      <h2>Up next</h2><ol id="pQueue" class="songs"></ol>
+      <h2 id="pTopH" hidden>Top scores</h2><ol id="pTop" class="songs"></ol>
+    </div>
+    <div id="cheer" hidden></div>
+  </section>
+
+  <section id="pMic" hidden>
+    <div id="micHead"><div class="foam huge" id="micFoam"></div></div>
+    <div id="micBody">
+      <p id="micSong"></p>
+      <p id="micDare" class="dare" hidden></p>
+      <p id="micMsg" role="status"></p>
+      <button id="micGo" class="btn yellow xl">Turn on my mic</button>
+      <div id="micCtl" hidden>
+        <button id="micMute" class="btn white">Mute</button>
+        <button id="micPause" class="btn white">Pause song</button>
+        <button id="micEnd" class="btn white">End song</button>
+      </div>
+      <label id="micGainL">Mic level <input id="micGain" type="range" min="20" max="300" value="100"></label>
+      <button id="micPass" class="btn quiet">Skip my turn</button>
+    </div>
+  </section>
+
+  <div id="toast" role="status" hidden></div>
+</main>
+
+<script src="songs.js"></script>
+<script src="qrcode.js"></script>
+<script src="peerjs.min.js"></script>
+<script src="common.js"></script>
+<script src="tv.js"></script>
+<script src="phone.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

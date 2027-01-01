@@ -1,0 +1,308 @@
+// The big screen. It owns the whole game: queue, turns, votes, sound mix. Phones just ask.
+function startTv() {
+  const saved = (() => { try { return JSON.parse(sessionStorage.ptmTv); } catch { return null; } })() || {};
+  const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ";
+  const code = saved.code || Array.from(crypto.getRandomValues(new Uint32Array(5)), n => LETTERS[n % LETTERS.length]).join("");
+  const players = new Map((saved.players || []).map(p => [p.gid, { ...p, conn: null }]));
+  let queue = saved.queue || [], top = saved.top || [];
+  let phase = "lobby", cur = null, result = null, votes = new Map(), cheers = 0, paused = false, endsAt = 0;
+  let timers = [];
+  const mics = new Map(); // gid -> audio nodes
+
+  const save = () => { try {
+    const q = cur && phase !== "vote" && phase !== "result" ? [cur, ...queue] : queue;
+    sessionStorage.ptmTv = JSON.stringify({ code, top, queue: q, players: [...players.values()].map(({ gid, name, color }) => ({ gid, name, color })) });
+  } catch {} };
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+  const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
+  const online = p => !!(p && p.conn && p.conn.open);
+  const nameOf = gid => players.get(gid)?.name || "Someone";
+  const singerNames = () => cur.singers.map(nameOf).join(" + ");
+
+  let noticeT;
+  function notice(text, ms = 7000) {
+    $("notice").textContent = text; $("notice").hidden = !text;
+    clearTimeout(noticeT); if (ms && text) noticeT = setTimeout(() => $("notice").hidden = true, ms);
+  }
+
+  /* ---------- Room ---------- */
+  let peer, retry = 0;
+  function openRoom() {
+    peer = new Peer(PREFIX + code, peerOptions());
+    const mine = peer;
+    peer.on("open", () => { if (retry) notice(""); retry = 0; });
+    peer.on("connection", onConn);
+    peer.on("call", onCall);
+    peer.on("disconnected", () => setTimeout(() => { if (peer === mine && !mine.destroyed && mine.disconnected) mine.reconnect(); }, 1500));
+    peer.on("error", e => {
+      if (e.type === "peer-unavailable" || e.type === "webrtc") return;
+      if (mine.open && !mine.disconnected) return;
+      notice("Connecting the room. New phones can join in a moment.", 0);
+      // A page reload can find its own old room name still held for a little while.
+      if (e.type === "unavailable-id" || mine.destroyed) { mine.destroy(); setTimeout(openRoom, Math.min(2000 + 1000 * retry++, 8000)); }
+      else if (mine.disconnected) setTimeout(() => { if (!mine.destroyed && mine.disconnected) mine.reconnect(); }, 3000);
+    });
+  }
+
+  const ACTIONS = {
+    add(p, m) {
+      if (!isVid(m.vid) || queue.filter(x => x.by === p.gid).length >= 5) return say(p, "You already have 5 songs waiting.");
+      const item = { id: crypto.randomUUID(), vid: m.vid, title: clean(m.title, 90) || "YouTube song", by: p.gid, at: Date.now() };
+      if (p.redo) { p.redo = false; item.first = true; }
+      queue.push(item); sortQueue();
+      say(p, item.first ? "Added. You're next." : "Added to the queue.");
+      if (phase === "lobby") next(); else update();
+    },
+    remove(p, m) { queue = queue.filter(x => !(x.id === m.id && x.by === p.gid)); sortQueue(); update(); },
+    pass(p) {
+      if (!cur || !["ready", "count", "play"].includes(phase) || !cur.singers.includes(p.gid)) return;
+      if (cur.singers.length > 1 && cur.by !== p.gid) { cur.singers = cur.singers.filter(g => g !== p.gid); dropMic(p.gid); update(); }
+      else if (phase === "ready") next();
+    },
+    duet(p) {
+      if (!cur || !["ready", "count", "play"].includes(phase) || cur.singers.includes(p.gid)) return;
+      if (cur.singers.length >= 4) return say(p, "All 4 mics are taken.");
+      cur.singers.push(p.gid); update();
+    },
+    nodare(p) { if (cur?.by === p.gid) { cur.dare = ""; update(); } },
+    pause(p) { if (cur?.singers.includes(p.gid)) togglePause(); },
+    end(p) { if (phase === "play" && cur.by === p.gid) songOver(); },
+    gain(p, m) { const k = mics.get(p.gid); p.gain = Math.min(3, Math.max(0, +m.v || 0)); if (k) k.gain.gain.value = p.gain; },
+    cheer(p, m) {
+      if (phase !== "play" || cur.singers.includes(p.gid) || !["👏", "🔥", "❤️", "😂"].includes(m.e)) return;
+      const now = Date.now(); if (now - (p.cheered || 0) < 120) return; p.cheered = now;
+      cheers++;
+      const s = el("span", { style: `left:${8 + Math.random() * 70}%` }, m.e);
+      s.onanimationend = () => s.remove(); $("float").append(s);
+    },
+    vote(p, m) {
+      if (phase !== "vote" || cur.singers.includes(p.gid) || !(m.v >= 1 && m.v <= 5)) return;
+      votes.set(p.gid, Math.round(m.v));
+      if (voters().every(v => votes.has(v.gid))) showResult();
+    },
+  };
+  const voters = () => [...players.values()].filter(p => online(p) && !cur.singers.includes(p.gid));
+  const say = (p, text) => { if (online(p)) p.conn.send({ t: "toast", text }); };
+
+  function onConn(conn) {
+    let p = null;
+    conn.lastSeen = Date.now();
+    conn.on("data", m => {
+      conn.lastSeen = Date.now();
+      if (!m || typeof m !== "object") return;
+      if (m.t === "ping") return conn.send({ t: "pong" });
+      if (m.t === "hello") {
+        const gid = clean(m.gid, 40); if (!gid) return;
+        p = players.get(gid) || { gid };
+        if (!players.has(gid) && players.size >= 60) return conn.send({ t: "toast", text: "This party is full." });
+        const old = p.conn;
+        p.name = clean(m.name, 16) || "Guest"; p.color = FOAMS.includes(m.color) ? m.color : FOAMS[0]; p.conn = conn;
+        players.set(gid, p);
+        if (old && old !== conn) old.close();
+        update();
+      } else if (p && p.conn === conn && Object.hasOwn(ACTIONS, m.t)) ACTIONS[m.t](p, m);
+    });
+    conn.on("close", () => { if (p && p.conn === conn) { p.conn = null; update(); } });
+    conn.on("error", () => {});
+  }
+  // Locked or walked-away phones often vanish without saying goodbye.
+  setInterval(() => { for (const p of players.values()) if (p.conn && Date.now() - p.conn.lastSeen > 15000) { const c = p.conn; p.conn = null; c.close(); update(); } }, 4000);
+
+  function view() {
+    return { t: "state", phase, paused, left: Math.max(0, endsAt - Date.now()),
+      cur: cur && { title: cur.title, by: cur.by, singers: cur.singers, names: singerNames(), dare: cur.dare, live: [...mics.keys()] },
+      result, queue: queue.map(x => ({ id: x.id, title: x.title, by: x.by, name: nameOf(x.by) })), top };
+  }
+  function update() {
+    save(); render();
+    const v = view(); for (const p of players.values()) if (online(p)) p.conn.send(v);
+  }
+  // Fair turns: everyone's first waiting song goes before anyone's second.
+  function sortQueue() {
+    const n = {}; queue.sort((a, b) => a.at - b.at);
+    for (const x of queue) x.turn = x.first ? -1 : (n[x.by] = (n[x.by] || 0) + 1);
+    queue.sort((a, b) => a.turn - b.turn || a.at - b.at);
+  }
+
+  /* ---------- Turns ---------- */
+  function next() {
+    clearTimers(); [...mics.keys()].forEach(dropMic);
+    try { yt?.stopVideo?.(); } catch {}
+    cheers = 0; paused = false; result = null; votes = new Map(); $("float").replaceChildren(); notice("");
+    const q = queue.shift(); sortQueue();
+    cur = q ? { id: q.id, vid: q.vid, title: q.title, by: q.by, at: q.at, singers: [q.by], dare: $("vDare").checked ? DARES[Math.floor(Math.random() * DARES.length)] : "" } : null;
+    phase = cur ? "ready" : "lobby";
+    update();
+  }
+  function countIn() {
+    if (phase !== "ready") return;
+    phase = "count"; let n = 3;
+    const tick = () => { if (!n) return play(); $("callHint").textContent = `Starting in ${n--}`; later(1000, tick); };
+    update(); tick();
+  }
+  function play() {
+    clearTimers(); phase = "play"; paused = false;
+    if (!ytReady) { notice("Waiting for YouTube to load.", 0); phase = "ready"; update(); return later(1500, () => { phase = "count"; play(); }); }
+    notice("");
+    yt.loadVideoById(cur.vid); yt.setVolume(+$("vMusic").value);
+    later(5000, () => { if (phase === "play" && ![1, 2, 3].includes(yt.getPlayerState())) notice("Press play on the video to start.", 0); });
+    update();
+  }
+  function togglePause() {
+    if (phase !== "play") return;
+    paused ? yt.playVideo() : yt.pauseVideo();
+  }
+  function songOver() {
+    if (phase !== "play") return;
+    clearTimers(); [...mics.keys()].forEach(dropMic); try { yt.stopVideo(); } catch {}
+    notice("");
+    if (!voters().length) return next();
+    phase = "vote"; endsAt = Date.now() + 15000; later(15000, showResult); update();
+  }
+  function showResult() {
+    if (phase !== "vote") return;
+    clearTimers(); phase = "result";
+    const v = [...votes.values()], score = v.length ? Math.round(v.reduce((a, b) => a + b) / v.length * 20) / 10 : null;
+    result = { score, votes: v.length, cheers, names: singerNames(), title: cur.title };
+    if (score != null) top = [...top, { names: result.names, title: cur.title, score, cheers }].sort((a, b) => b.score - a.score || b.cheers - a.cheers).slice(0, 5);
+    later(8000, next); update();
+  }
+  function videoFailed() {
+    if (phase !== "play") return;
+    const p = players.get(cur.by), t = cur.title;
+    if (p) { p.redo = true; say(p, `YouTube won't play that version of "${t}" here. Pick another and you'll go next.`); }
+    next(); notice(`YouTube won't play that version of "${t}" here. ${p ? p.name + " can pick another." : ""}`, 9000);
+  }
+
+  /* ---------- YouTube ---------- */
+  let yt = null, ytReady = false;
+  window.onYouTubeIframeAPIReady = () => {
+    yt = new YT.Player("yt", {
+      playerVars: { playsinline: 1, rel: 0, controls: 1, origin: location.origin },
+      events: {
+        onReady: () => { ytReady = true; yt.setVolume(+$("vMusic").value); },
+        onStateChange: e => {
+          if (phase !== "play") return;
+          if (e.data === 0) return songOver();
+          if (e.data === 1) notice("");
+          if (e.data === 1 || e.data === 2) { const was = paused; paused = e.data === 2; if (was !== paused) update(); }
+        },
+        onError: videoFailed,
+      },
+    });
+  };
+  document.head.append(el("script", { src: "https://www.youtube.com/iframe_api", onerror: () => notice("YouTube didn't load. Check the internet connection and reload.", 0) }));
+
+  /* ---------- Sound ---------- */
+  const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+  ctx.resume();
+  const voice = ctx.createGain(), limiter = ctx.createDynamicsCompressor(), echo = ctx.createGain(), room = ctx.createConvolver();
+  limiter.threshold.value = -8; limiter.ratio.value = 12; limiter.attack.value = .002; limiter.release.value = .15;
+  const ir = ctx.createBuffer(2, ctx.sampleRate * 1.6, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3; }
+  room.buffer = ir;
+  voice.connect(limiter); voice.connect(echo); echo.connect(room); room.connect(limiter); limiter.connect(ctx.destination);
+  const mix = () => { voice.gain.value = $("vVoice").value / 100; echo.gain.value = $("vEcho").value / 100 * .6; if (ytReady) yt.setVolume(+$("vMusic").value); };
+  for (const id of ["vMusic", "vVoice", "vEcho"]) $(id).oninput = mix;
+  mix();
+
+  // Ask the phone for clear, full-rate audio instead of phone-call quality.
+  const hiFi = sdp => {
+    const pt = sdp.match(/a=rtpmap:(\d+) opus\/48000/i)?.[1]; if (!pt) return sdp;
+    const want = "minptime=10;useinbandfec=1;usedtx=0;maxaveragebitrate=128000";
+    const line = new RegExp(`a=fmtp:${pt} .*`);
+    return line.test(sdp) ? sdp.replace(line, `a=fmtp:${pt} ${want}`) : sdp.replace(new RegExp(`(a=rtpmap:${pt} .*\\r\\n)`), `$1a=fmtp:${pt} ${want}\r\n`);
+  };
+  function onCall(call) {
+    const p = [...players.values()].find(x => x.conn?.peer === call.peer);
+    if (!p || !cur?.singers.includes(p.gid) || !["ready", "count", "play"].includes(phase)) return call.close();
+    call.on("stream", stream => {
+      if (mics.get(p.gid)?.call === call) return;
+      if (!cur?.singers.includes(p.gid)) return call.close();
+      dropMic(p.gid); ctx.resume();
+      for (const r of call.peerConnection.getReceivers()) { try { r.jitterBufferTarget = 0; } catch {} try { r.playoutDelayHint = 0; } catch {} }
+      // Chrome only feeds a remote stream to Web Audio while a media element holds it.
+      const holder = new Audio(); holder.muted = true; holder.srcObject = stream; holder.play().catch(() => {});
+      const src = ctx.createMediaStreamSource(stream), hp = ctx.createBiquadFilter(), gain = ctx.createGain(), an = ctx.createAnalyser();
+      hp.type = "highpass"; hp.frequency.value = 100; gain.gain.value = p.gain ?? 1; an.fftSize = 2048; an.smoothingTimeConstant = .4;
+      const notches = Array.from({ length: 5 }, () => { const f = ctx.createBiquadFilter(); f.type = "peaking"; f.Q.value = 12; f.gain.value = 0; return f; });
+      const chain = [src, hp, ...notches, gain, voice]; chain.reduce((a, b) => (a.connect(b), b)); hp.connect(an);
+      mics.set(p.gid, { call, holder, src, hp, gain, an, notches, n: 0, bin: -1, held: 0 });
+      if (phase === "ready" && p.gid === cur.by) countIn(); else update();
+    });
+    call.on("close", () => { if (mics.get(p.gid)?.call === call) { dropMic(p.gid); update(); } });
+    call.on("error", () => {});
+    call.answer(undefined, { sdpTransform: hiFi });
+  }
+  function dropMic(gid) {
+    const k = mics.get(gid); if (!k) return; mics.delete(gid);
+    k.holder.srcObject = null; k.src.disconnect(); k.gain.disconnect(); k.call.close();
+  }
+  // Meters, plus a squeal catcher: a loud, pure, unmoving tone is feedback, so dip that pitch.
+  const wave = new Float32Array(2048), spec = new Float32Array(1024);
+  setInterval(() => {
+    for (const [gid, k] of mics) {
+      k.an.getFloatTimeDomainData(wave); let s = 0; for (const x of wave) s += x * x;
+      k.level = Math.sqrt(s / wave.length);
+      const ball = document.querySelector(`#railSingers [data-g="${CSS.escape(gid)}"] .foam`);
+      if (ball) ball.style.transform = `scale(${1 + Math.min(.35, k.level * 1.8)})`;
+      k.an.getFloatFrequencyData(spec);
+      let b = 8; for (let i = 8; i < 500; i++) if (spec[i] > spec[b]) b = i;
+      const overtone = Math.max(...spec.subarray(b * 2 - 2, Math.min(b * 2 + 3, 1024)), -200);
+      const pure = spec[b] > -32 && spec[b] - overtone > 30;
+      k.held = pure && Math.abs(b - k.bin) <= 1 ? k.held + 1 : 0; k.bin = b;
+      if (k.held >= 12) { const f = k.notches[k.n++ % k.notches.length]; f.frequency.value = b * ctx.sampleRate / 2048; f.gain.value = -24; k.held = 0; }
+    }
+  }, 60);
+
+  /* ---------- Drawing ---------- */
+  function render() {
+    const show = { lobby: "lobby", ready: "call", count: "call", vote: "call", result: "result" }[phase];
+    for (const id of ["lobby", "call", "result"]) $(id).hidden = id !== show;
+    $("bPlay").hidden = phase !== "play"; $("bPlay").textContent = paused ? "Play" : "Pause";
+    $("bSkip").hidden = phase === "lobby"; $("bNoMic").hidden = phase !== "ready";
+    $("crowd").replaceChildren(...[...players.values()].map(p => el("span", { class: online(p) ? "" : "off" }, foam(p.color), p.name)));
+    $("board").replaceChildren(...top.map(t => el("div", {}, el("span", {}, `${t.names}: ${t.title}`), el("b", {}, t.score.toFixed(1)))));
+    if (show === "call") {
+      const vote = phase === "vote";
+      setWipe($("callName"), vote ? `How was ${singerNames()}?` : `${singerNames()}, you're up`);
+      $("callSong").textContent = cur.title;
+      $("callDare").hidden = vote || !cur.dare; $("callDare").textContent = `Your dare: ${cur.dare}`;
+      if (vote) $("callHint").textContent = "Score it on your phone. You have 15 seconds.";
+      if (phase === "ready") $("callHint").textContent = online(players.get(cur.by)) ? "Tap “Turn on my mic” on your phone to start." : `${nameOf(cur.by)}'s phone is asleep. Wake it up, or skip.`;
+    }
+    if (phase === "result") {
+      $("resWho").textContent = `${result.names} sang ${result.title}`;
+      $("resScore").textContent = result.score == null ? "?" : result.score.toFixed(1);
+      $("resNote").textContent = (result.score == null ? "Nobody voted." : `Out of 10, from ${result.votes} ${result.votes === 1 ? "vote" : "votes"}.`) + (result.cheers ? ` ${result.cheers} cheers during the song.` : "");
+    }
+    if (phase === "play") {
+      const want = cur.singers.join() + [...mics.keys()].join();
+      if ($("railSingers").dataset.k !== want) {
+        $("railSingers").dataset.k = want;
+        $("railSingers").replaceChildren(...cur.singers.map(g => el("div", { "data-g": g, style: mics.has(g) ? "" : "opacity:.5" }, foam(players.get(g)?.color), nameOf(g))));
+      }
+      $("railSong").replaceChildren(cur.title, cur.dare ? el("em", {}, cur.dare) : "");
+    }
+    $("railNext").replaceChildren(...(queue.length ? queue.slice(0, 3).map(x => el("li", {}, `${nameOf(x.by)}: ${x.title}`)) : [el("li", {}, "Scan to add a song")]));
+  }
+
+  /* ---------- Buttons ---------- */
+  $("bPlay").onclick = togglePause;
+  $("bSkip").onclick = () => phase === "vote" ? showResult() : next();
+  $("bNoMic").onclick = countIn;
+  $("bFull").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
+  $("bHelp").onclick = () => $("help").showModal();
+  addEventListener("pointerdown", () => ctx.resume());
+
+  const url = `${location.origin}${location.pathname}?r=${code}${new URLSearchParams(location.search).get("peer") ? "&peer=" + new URLSearchParams(location.search).get("peer") : ""}`;
+  const qr = qrcode(0, "M"); qr.addData(url); qr.make();
+  for (const q of document.querySelectorAll("[data-qr]")) { q.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); q.setAttribute("role", "img"); q.setAttribute("aria-label", "QR code to join the party"); }
+  for (const c of document.querySelectorAll("[data-code]")) c.textContent = code;
+  document.querySelector("[data-host]").textContent = (location.host + location.pathname).replace(/\/(index\.html)?$/, "");
+
+  $("home").hidden = true; $("tv").hidden = false; document.title = "Pass the Mic: TV screen";
+  sortQueue(); openRoom(); keepAwake();
+  window.ptmTv = { mics, view }; // for testing
+  if (queue.length) next(); else update();
+}
