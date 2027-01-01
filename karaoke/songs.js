@@ -26,6 +26,22 @@ window.SONGS = [
   ["Creep", "Radiohead", "xLg7yTDohys", "bELyTQ8EKL4", "iPy2YPjlrrY"],
   ["9 To 5", "Dolly Parton", "X8n0eMAz2CE", "IiuBwjTZCQs"],
   ["Firework", "Katy Perry", "0hjOMmBx3Lg", "NN_B6JXQ0lI", "HiqiuUA6OxI", "5xaIB_Qy_6E"],
+  ["Stand By Me", "Ben E. King", "Ve5tKGh1t8o", "_sm2ueJw4lI", "Z16wUTPeKqs"],
+  ["The Winner Takes It All", "ABBA", "fUW4iMmEiHU", "t-bW0nUsNZ8"],
+  ["Hey Jude", "The Beatles", "wiC8gC3NYo0", "j_Zr3rSfePU"],
+  ["Let It Be", "The Beatles", "8MeGHWRQyag"],
+  ["Summer Nights", "Grease", "CxerH_cjIaI", "_muRxMzTDx8", "EVNFbhrJC-o"],
+  ["Valerie", "Amy Winehouse", "rKn345EvCiU", "8WwD9uBF3bM"],
+  ["Back To Black", "Amy Winehouse", "oC7Mcjur3CI", "w-tQec9X0Lo", "j2qL2zvFKTM"],
+  ["Bad Romance", "Lady Gaga", "Z7sHRNNElDE", "EcS7CuvsoqQ", "xDAnYBvBnPw"],
+  ["Wonderwall", "Oasis", "LA6VwQ0HXdE"],
+  ["My Heart Will Go On", "Celine Dion", "JZM4JVYX-zE", "kXTkjMdgf7Q", "k1AnBampIfo"],
+  ["Bring Me To Life", "Evanescence", "2U2VUexij04", "0iZY6mzesvg", "osU4AmNS7oc"],
+  ["In The End", "Linkin Park", "iIgaExNlpuk", "uIcmAyAJ5hE"],
+  ["Jolene", "Dolly Parton", "s9A_V4HhSgY", "XnVf6TSxJXw"],
+  ["Never Forget", "Take That", "q20Mg0g3lCc"],
+  ["Fly Away", "Lenny Kravitz", "TvOvM7J6OXo"],
+  ["Be Our Guest", "Beauty and the Beast", "mUbBUKHeurs"],
 ];
 
 // Optional twists for the singer.
