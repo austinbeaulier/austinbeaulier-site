@@ -57,29 +57,39 @@ function startPhone(code) {
   function addSong(vids, title) { if (send({ t: "add", vid: [].concat(vids)[0], vids: [].concat(vids), title })) { $("q").value = ""; $("pasteIn").value = ""; pasteLabel(); listSongs(); scrollTo(0, 0); } }
   const songRow = (vid, title, sub, img) => el("li", {}, img ? el("img", { src: img, alt: "", loading: "lazy" }) : null, el("div", {}, el("b", {}, title), sub),
     el("button", { class: "btn yellow", "aria-label": `Sing ${title}`, onclick: () => addSong(vid, sub && !img ? `${title} by ${sub}` : title) }, "Sing"));
-  let searchT, canSearch = true, showAll = false;
+  // YouTube allows 100 searches a day for free, so search runs on a tap or the Search key, never while typing.
+  let canSearch = false, showAll = false;
+  fetch("/api/karaoke-search").then(r => { canSearch = r.status === 400; listSongs(); }, () => {}); // 400: ready, just no words yet
   function listSongs() {
     const raw = $("q").value.trim(), words = key(raw).split(" ").filter(Boolean);
     const hits = SONGS.filter(([t, a]) => words.every(w => key(t + " " + a).includes(w)));
     const short = !raw && !showAll;
     $("songs").replaceChildren(...(short ? hits.slice(0, 10) : hits).map(([t, a, ...v]) => songRow(v, t, a)),
       short ? el("li", {}, el("button", { class: "btn white", onclick: () => { showAll = true; listSongs(); } }, `Show all ${hits.length} songs`)) : "");
-    if (!hits.length) $("songs").replaceChildren(el("li", {}, "Not in our list. Get it from YouTube below."));
+    if (!hits.length) $("songs").replaceChildren(el("li", {}, canSearch ? "Not in our list. Look on YouTube:" : "Not in our list. Get it from YouTube below."));
     $("ytRes").replaceChildren();
     $("ytOpen").href = "https://www.youtube.com/results?search_query=" + encodeURIComponent((raw ? raw + " " : "") + "karaoke");
     $("ytOpen").textContent = raw ? `Find “${raw.slice(0, 24)}” on YouTube` : "Search YouTube";
-    clearTimeout(searchT);
+    $("ytGo").hidden = !canSearch || raw.length < 2; $("ytGo").textContent = `Search YouTube for “${raw.slice(0, 24)}”`;
+    $("ytPaste").hidden = canSearch; $("ytFind").hidden = canSearch && raw.length < 2;
     if (videoId(raw)) { $("q").value = ""; $("pasteIn").value = raw; listSongs(); return $("pasteForm").requestSubmit(); }
-    if (raw.length > 2 && canSearch) searchT = setTimeout(() => search(raw), 700);
   }
-  async function search(raw) {
+  async function search() {
+    const raw = $("q").value.trim(); if (!canSearch || raw.length < 2) return;
+    $("q").blur(); $("ytGo").hidden = true; $("ytRes").textContent = "Searching YouTube";
     try {
       const r = await fetch("/api/karaoke-search?q=" + encodeURIComponent(raw.toLowerCase()));
-      if (!r.ok) { if (r.status === 501 || r.status === 404) canSearch = false; return; }
+      if (!r.ok) throw r.status;
       const { items } = await r.json(); if ($("q").value.trim() !== raw) return;
       $("ytRes").replaceChildren(el("ul", { class: "songs" }, ...items.filter(x => isVid(x.id)).map(x => songRow(x.id, clean(x.title, 90), clean(x.channel, 60), `https://i.ytimg.com/vi/${x.id}/mqdefault.jpg`))));
-    } catch {}
+      if (!items.length) $("ytRes").textContent = "YouTube found nothing for that. Try the song and artist.";
+      $("ytRes").scrollIntoView({ behavior: "smooth", block: "center" });
+    } catch { // usually today's free searches are used up, so fall back to pasting a link
+      canSearch = false; listSongs(); toast("YouTube search isn't available right now. Use the steps below instead.");
+    }
   }
+  $("ytGo").onclick = search;
+  $("q").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); search(); } };
   $("q").oninput = listSongs;
   const pasteLabel = () => $("pasteGo").textContent = $("pasteIn").value ? "Add" : "Paste";
   $("pasteIn").oninput = pasteLabel;

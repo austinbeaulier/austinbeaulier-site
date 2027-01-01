@@ -11,7 +11,7 @@ module.exports = async (req, res) => {
   if (!key) return res.status(501).json({ error: "search is not set up" });
   const q = String(req.query.q || "").trim().slice(0, 80);
   if (q.length < 2) return res.status(400).json({ error: "missing q" });
-  const params = new URLSearchParams({ part: "snippet", type: "video", videoEmbeddable: "true", maxResults: "8", safeSearch: "none", q: `${q} karaoke`, key });
+  const params = new URLSearchParams({ part: "snippet", type: "video", videoEmbeddable: "true", videoSyndicated: "true", maxResults: "8", safeSearch: "none", q: `${q} karaoke`, key });
   try {
     const r = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`);
     if (!r.ok) return res.status(502).json({ error: "youtube search failed" });
