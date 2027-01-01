@@ -58,14 +58,17 @@ function startPhone(code) {
   const songRow = (vid, title, sub, img) => el("li", {}, img ? el("img", { src: img, alt: "", loading: "lazy" }) : null, el("div", {}, el("b", {}, title), sub),
     el("button", { class: "btn yellow", "aria-label": `Sing ${title}`, onclick: () => addSong(vid, sub && !img ? `${title} by ${sub}` : title) }, "Sing"));
   // YouTube allows 100 searches a day for free, so search runs on a tap or the Search key, never while typing.
-  let canSearch = false, showAll = false;
+  // Playlists: one tap fills the list below. Typing searches every song instead. "All songs" has an empty list.
+  const lists = [...PLAYLISTS, ["All songs", []]]; let canSearch = false, pick = 0;
+  const picks = lists.map(([name], i) => el("button", { class: "pick", onclick: () => { pick = i; $("q").value = ""; listSongs(); } }, name));
+  $("picks").append(...picks);
   fetch("/api/karaoke-search").then(r => { canSearch = r.status === 400; listSongs(); }, () => {}); // 400: ready, just no words yet
   function listSongs() {
     const raw = $("q").value.trim(), words = key(raw).split(" ").filter(Boolean);
-    const hits = SONGS.filter(([t, a]) => words.every(w => key(t + " " + a).includes(w)));
-    const short = !raw && !showAll;
-    $("songs").replaceChildren(...(short ? hits.slice(0, 10) : hits).map(([t, a, ...v]) => songRow(v, t, a)),
-      short ? el("li", {}, el("button", { class: "btn white", onclick: () => { showAll = true; listSongs(); } }, `Show all ${hits.length} songs`)) : "");
+    const names = lists[pick][1];
+    const hits = raw || !names.length ? SONGS.filter(([t, a]) => words.every(w => key(t + " " + a).includes(w))).sort((x, y) => key(x[0]).localeCompare(key(y[0]))) : names.map(n => SONGS.find(s => s[0] === n));
+    picks.forEach((b, i) => b.setAttribute("aria-pressed", !raw && i === pick));
+    $("songs").replaceChildren(...hits.map(([t, a, ...v]) => songRow(v, t, a)));
     if (!hits.length) $("songs").replaceChildren(el("li", {}, canSearch ? "Not in our list. Look on YouTube:" : "Not in our list. Get it from YouTube below."));
     $("ytRes").replaceChildren();
     $("ytOpen").href = "https://www.youtube.com/results?search_query=" + encodeURIComponent((raw ? raw + " " : "") + "karaoke");
