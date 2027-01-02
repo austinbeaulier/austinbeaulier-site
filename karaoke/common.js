@@ -23,6 +23,22 @@ function videoId(text) {
   return m ? m[1] : null;
 }
 
+// Squeal catcher: a loud, pure, unmoving tone is feedback, so dip that pitch. Call it about every 60 ms.
+function squealCatcher(ctx, an, hold) {
+  const notches = Array.from({ length: 5 }, () => { const f = ctx.createBiquadFilter(); f.type = "peaking"; f.Q.value = 12; f.gain.value = 0; return f; });
+  const spec = new Float32Array(an.frequencyBinCount); let n = 0, bin = -1, held = 0;
+  return { notches, check() {
+    an.getFloatFrequencyData(spec);
+    let b = 8; for (let i = 8; i < 500; i++) if (spec[i] > spec[b]) b = i;
+    const overtone = Math.max(...spec.subarray(b * 2 - 2, Math.min(b * 2 + 3, spec.length)), -200);
+    const pure = spec[b] > -32 && spec[b] - overtone > 30;
+    held = pure && Math.abs(b - bin) <= 1 ? held + 1 : 0; bin = b;
+    if (held < hold) return false;
+    const f = notches[n++ % notches.length]; f.frequency.value = b * ctx.sampleRate / an.fftSize; f.gain.value = -24; held = 0;
+    return true;
+  } };
+}
+
 const PREFIX = "passthemic-ab-";
 // For local testing only: ?peer=9000 on localhost uses a local signalling server.
 function peerOptions() {

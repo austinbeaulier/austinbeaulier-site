@@ -102,6 +102,7 @@
       <label id="outRow" hidden>Voices play from <select id="outSel"></select></label>
     </div>
     <p id="outMsg" role="status"></p>
+    <label class="set">Play voices from the singers' own phones <input type="checkbox" id="vOwn"></label>
     <label class="set">Echo on voices <input type="range" id="vEcho" min="0" max="100" value="20"></label>
     <label class="set">Give each singer a dare <input type="checkbox" id="vDare"></label>
     <details><summary>Something not working?</summary>
@@ -157,6 +158,11 @@
       <p id="micSong"></p>
       <p id="micDare" class="dare" hidden></p>
       <p id="micMsg" role="status"></p>
+      <div id="micOut" role="group" aria-label="Where your voice plays">
+        <p>Hear my voice from</p>
+        <button id="outTv" class="pick">Big speakers</button><button id="outOwn" class="pick">My phone</button>
+      </div>
+      <label id="micVolRow" hidden>Voice volume <input id="micVol" type="range" min="0" max="100"></label>
       <button id="micGo" class="btn yellow xl">Turn on my mic</button>
       <div id="micCtl" hidden>
         <button id="micMute" class="btn white">Mute</button>

@@ -12,6 +12,7 @@ function startTv(fresh) {
   const savePrefs = p => { Object.assign(prefs, p); try { localStorage.ptmPrefs = JSON.stringify(prefs); } catch {} };
   for (const id of ["vMusic", "vVoice", "vEcho"]) if (prefs[id] != null) $(id).value = prefs[id];
   $("vDare").checked = !!prefs.dare; $("vDare").onchange = () => savePrefs({ dare: $("vDare").checked });
+  $("vOwn").checked = !!prefs.own; $("vOwn").onchange = () => { savePrefs({ own: $("vOwn").checked }); update(); };
   const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ";
   const code = saved.code || Array.from(crypto.getRandomValues(new Uint32Array(5)), n => LETTERS[n % LETTERS.length]).join("");
   const players = new Map((saved.players || []).map(p => [p.gid, { ...p, conn: null }]));
@@ -126,7 +127,7 @@ function startTv(fresh) {
   function view() {
     return { t: "state", phase, paused, left: Math.max(0, endsAt - Date.now()),
       cur: cur && { title: cur.title, by: cur.by, singers: cur.singers, names: singerNames(), dare: cur.dare, live: [...mics.keys()], ext: !!cur.ext },
-      result, queue: queue.map(x => ({ id: x.id, title: x.title, by: x.by, name: nameOf(x.by) })), top };
+      own: $("vOwn").checked, result, queue: queue.map(x => ({ id: x.id, title: x.title, by: x.by, name: nameOf(x.by) })), top };
   }
   function update() {
     save(); render();
@@ -295,9 +296,9 @@ function startTv(fresh) {
       const holder = new Audio(); holder.muted = true; holder.srcObject = stream; holder.play().catch(() => {});
       const src = ctx.createMediaStreamSource(stream), hp = ctx.createBiquadFilter(), gain = ctx.createGain(), auto = ctx.createGain(), an = ctx.createAnalyser();
       hp.type = "highpass"; hp.frequency.value = 100; gain.gain.value = p.gain ?? 1; an.fftSize = 2048; an.smoothingTimeConstant = .4;
-      const notches = Array.from({ length: 5 }, () => { const f = ctx.createBiquadFilter(); f.type = "peaking"; f.Q.value = 12; f.gain.value = 0; return f; });
-      const chain = [src, hp, ...notches, auto, gain, voice]; chain.reduce((a, b) => (a.connect(b), b)); hp.connect(an);
-      mics.set(p.gid, { call, holder, src, hp, gain, auto, an, notches, n: 0, bin: -1, held: 0 });
+      const squeal = squealCatcher(ctx, an, 12);
+      const chain = [src, hp, ...squeal.notches, auto, gain, voice]; chain.reduce((a, b) => (a.connect(b), b)); hp.connect(an);
+      mics.set(p.gid, { call, holder, src, hp, gain, auto, an, squeal });
       if (phase === "ready" && p.gid === cur.by) countIn(); else update();
     });
     call.on("close", () => { if (mics.get(p.gid)?.call === call) { dropMic(p.gid); update(); } });
@@ -308,8 +309,8 @@ function startTv(fresh) {
     const k = mics.get(gid); if (!k) return; mics.delete(gid);
     k.holder.srcObject = null; k.src.disconnect(); k.gain.disconnect(); k.call.close();
   }
-  // Meters, plus a squeal catcher: a loud, pure, unmoving tone is feedback, so dip that pitch.
-  const wave = new Float32Array(2048), spec = new Float32Array(1024);
+  // Meters, automatic volume and the squeal catcher.
+  const wave = new Float32Array(2048);
   setInterval(() => {
     for (const [gid, k] of mics) {
       k.an.getFloatTimeDomainData(wave); let s = 0; for (const x of wave) s += x * x;
@@ -318,12 +319,7 @@ function startTv(fresh) {
       if (k.level > .015) { const g = k.auto.gain.value, want = Math.min(2.5, Math.max(.5, .12 / k.level)); k.auto.gain.value = g + (want - g) * (want < g ? .08 : .01); }
       const ball = document.querySelector(`#railSingers [data-g="${CSS.escape(gid)}"] .foam`);
       if (ball) ball.style.transform = `scale(${1 + Math.min(.35, k.level * 1.8)})`;
-      k.an.getFloatFrequencyData(spec);
-      let b = 8; for (let i = 8; i < 500; i++) if (spec[i] > spec[b]) b = i;
-      const overtone = Math.max(...spec.subarray(b * 2 - 2, Math.min(b * 2 + 3, 1024)), -200);
-      const pure = spec[b] > -32 && spec[b] - overtone > 30;
-      k.held = pure && Math.abs(b - k.bin) <= 1 ? k.held + 1 : 0; k.bin = b;
-      if (k.held >= 12) { const f = k.notches[k.n++ % k.notches.length]; f.frequency.value = b * ctx.sampleRate / 2048; f.gain.value = -24; k.held = 0; }
+      k.squeal.check();
     }
   }, 60);
 

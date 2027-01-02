@@ -109,6 +109,32 @@ function startPhone(code) {
   /* ---------- Microphone ---------- */
   let stream = null, call = null, actx = null, an = null, muted = false, opening = false;
   let wantMic = false, reopenT = null; // after a dropped connection the mic comes back by itself
+  // "My phone": the voice goes straight from this phone's mic to its own speaker, with no trip to the TV, and the
+  // TV turns its copy down to zero. The TV still gets the sound, because it starts and ends turns by it.
+  let ownPick = null, own = null; // ownPick: this singer's choice. Until they choose, the TV's setting counts.
+  const wantOwn = () => ownPick ?? !!state?.own;
+  const volume = () => ($("micVol").value / 50) ** 2 * 1.5;
+  $("micVol").value = store.get("vol") ?? 50;
+  $("micVol").oninput = () => { store.set("vol", $("micVol").value); if (own) own.gain.gain.value = volume(); };
+  function routeVoice() {
+    const on = !!stream && wantOwn();
+    if (stream && conn?.open) conn.send({ t: "gain", v: on ? 0 : 1 });
+    if (on === !!own) return;
+    if (!on) { clearInterval(own.timer); own.chain.forEach(x => x.disconnect()); own = null; return; }
+    // iPhones may send the sound to the quiet earpiece while the mic is on. This asks for the loudspeaker.
+    try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch {}
+    const src = actx.createMediaStreamSource(stream), hp = actx.createBiquadFilter(), ear = actx.createAnalyser(), gain = actx.createGain(), soft = actx.createWaveShaper();
+    hp.type = "highpass"; hp.frequency.value = 150; ear.fftSize = 2048; ear.smoothingTimeConstant = .4; gain.gain.value = volume();
+    soft.curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh((i / 512 - 1) * 1.5)); // rounds off peaks, adds no delay
+    const squeal = squealCatcher(actx, ear, 4), chain = [src, hp, ...squeal.notches, gain, soft, actx.destination];
+    chain.reduce((a, b) => (a.connect(b), b)); hp.connect(ear); actx.resume();
+    own = { gain, chain: chain.slice(0, -1), timer: setInterval(() => {
+      if (!squeal.check()) return;
+      $("micVol").value = Math.max(10, $("micVol").value - 5); gain.gain.value = volume(); // mic and speaker sit close together
+    }, 60) };
+  }
+  const pickOut = v => () => { ownPick = v; routeVoice(); render(); };
+  $("outTv").onclick = pickOut(false); $("outOwn").onclick = pickOut(true);
   async function openMic() {
     if (opening) return; opening = true; $("micGo").disabled = true; $("micMsg").textContent = "Tap Allow if your phone asks"; if (conn?.open) conn.send({ t: "opening" });
     try {
@@ -120,7 +146,7 @@ function startPhone(code) {
       if (!conn?.open || !peer) throw new Error("link");
       muted = false; const c = call = peer.call(PREFIX + code, stream);
       c.on("close", () => { if (call === c) { closeMic(); render(); } });
-      an = actx.createAnalyser(); an.fftSize = 1024; actx.createMediaStreamSource(stream).connect(an); meter();
+      an = actx.createAnalyser(); an.fftSize = 1024; actx.createMediaStreamSource(stream).connect(an); meter(); routeVoice();
       wantMic = true; keepAwake();
       setTimeout(() => { if (call === c && !state?.cur?.live.includes(gid)) { wantMic = false; closeMic(); render(); $("micMsg").textContent = "The TV didn't get your mic. Join the same Wi-Fi as the TV and try again."; } }, 12000);
       render();
@@ -131,7 +157,7 @@ function startPhone(code) {
     } finally { opening = false; $("micGo").disabled = false; }
   }
   function closeMic() {
-    stream?.getTracks().forEach(t => t.stop()); stream = null; an = null;
+    stream?.getTracks().forEach(t => t.stop()); stream = null; an = null; routeVoice();
     const c = call; call = null; c?.close();
   }
   const buf = new Float32Array(1024);
@@ -167,10 +193,12 @@ function startPhone(code) {
     document.title = me ? "You're up! Pass the Mic" : "Pass the Mic";
     if (me && $("pMic").hidden) { navigator.vibrate?.([200, 100, 200]); $("micMsg").textContent = ""; document.activeElement?.blur(); }
     $("pMic").hidden = !me; $("pMic").classList.toggle("live", live && !muted);
+    if (stream && wantOwn() !== !!own) routeVoice();
     if (me) {
+      $("outTv").setAttribute("aria-pressed", !wantOwn()); $("outOwn").setAttribute("aria-pressed", wantOwn()); $("micVolRow").hidden = !live || !own;
       $("micSong").textContent = c.title; $("micDare").hidden = !c.dare; $("micDare").textContent = c.by === gid ? `Dare: ${c.dare} (tap to drop it)` : `Dare: ${c.dare}`;
       $("micGo").hidden = !!stream; $("micCtl").hidden = !live;
-      if (live) $("micMsg").textContent = muted ? "You're muted." : s.phase === "blocked" ? "Someone needs to press the yellow button on the big screen." : s.phase === "play" ? "You're live. Sing into the bottom of your phone." : "Mic is on. Watch the TV.";
+      if (live) $("micMsg").textContent = muted ? "You're muted." : s.phase === "blocked" ? "Someone needs to press the yellow button on the big screen." : s.phase === "play" ? own ? "You're live. Turn your phone's volume all the way up." : "You're live. Sing into the bottom of your phone." : "Mic is on. Watch the TV.";
       else if (stream) $("micMsg").textContent = "Connecting to the TV";
       $("micMute").textContent = muted ? "Unmute" : "Mute";
       $("micPause").hidden = s.phase !== "play" || c.ext; $("micPause").textContent = s.paused ? "Resume song" : "Pause song";
@@ -195,5 +223,5 @@ function startPhone(code) {
   }
   listSongs();
   if (name && store.get("room") === code) $("nameForm").requestSubmit(); // came back after a reload
-  window.ptmPhone = { state: () => state }; // for testing
+  window.ptmPhone = { state: () => state, own: () => own }; // for testing
 }
